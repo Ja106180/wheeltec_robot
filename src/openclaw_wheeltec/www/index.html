@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>OpenClaw WHEELTEC 控制台</title>
+    <script src="https://cdn.jsdelivr.net/npm/roslib@1/build/roslib.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/eventemitter2@6/lib/eventemitter2.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.89.0/build/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/ros3d@0/build/ros3d.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/nipplejs@0.10/dist/nipplejs.min.js"></script>
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+    <div class="dashboard">
+        <!-- 侧边栏：状态与控制 -->
+        <aside class="sidebar">
+            <div class="logo">
+                <h1>OpenClaw<span>WHEELTEC</span></h1>
+            </div>
+
+            <div class="panel status-panel">
+                <h3>系统状态</h3>
+                <div class="status-item">
+                    <span>连接状态:</span>
+                    <span id="conn-status" class="status-badge offline">离线</span>
+                </div>
+                <div class="status-item">
+                    <span>当前坐标:</span>
+                    <span id="robot-pose" class="val">未知</span>
+                </div>
+            </div>
+
+            <div class="panel camera-panel">
+                <h3>摄像头画面</h3>
+                <div class="video-container">
+                    <img id="video-feed" class="mirror" src="" alt="等待画面..." />
+                </div>
+            </div>
+
+            <div class="panel map-mgmt-panel">
+                <h3>地图管理</h3>
+                <div class="control-group">
+                    <button id="btn-start-mapping" class="btn">开始建图</button>
+                    <button id="btn-save-map" class="btn">保存当前地图</button>
+                </div>
+                <div class="control-group">
+                    <label>选择地图：</label>
+                    <select id="select-maps">
+                        <option value="">-- 请选择 --</option>
+                    </select>
+                    <div style="display: flex; gap: 5px; margin-top: 5px; width: 100%;">
+                        <button id="btn-load-map" class="btn btn-primary" style="flex: 2;">加载地图</button>
+                        <button id="btn-delete-map" class="btn btn-danger" style="flex: 1;">删除</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel tool-panel">
+                <h3>交互工具</h3>
+                <div class="control-group">
+                    <button id="btn-pose-estimate" class="btn">2D 估计位姿</button>
+                    <button id="btn-nav-goal" class="btn">2D 导航目标</button>
+                </div>
+                <div class="control-group">
+                    <button id="btn-clear-noise" class="btn" style="width: 100%; border-color: #ff3366; color: #ff3366;">框选清扫噪点</button>
+                </div>
+            </div>
+
+            <div class="panel patrol-panel">
+                <h3>多点无缝巡航</h3>
+                <div class="control-group">
+                    <button id="btn-patrol-add" class="btn">地图落子标点</button>
+                    <button id="btn-patrol-clear" class="btn" style="border-color: #ffaa00; color: #ffaa00;">清空路线</button>
+                </div>
+                <div class="control-group">
+                    <button id="btn-patrol-start" class="btn btn-primary" style="width: 100%;">🚀 开始全自动巡航</button>
+                </div>
+            </div>
+
+            <div class="panel speed-panel">
+                <h3>速度选择 (m/s)</h3>
+                <div class="speed-row">
+                    <div class="control-group item-inline">
+                        <label>线速:</label>
+                        <input type="number" id="input-linear" min="0.05" max="0.4" step="0.05" value="0.2">
+                    </div>
+                    <div class="control-group item-inline">
+                        <label>角速:</label>
+                        <input type="number" id="input-angular" min="0.1" max="1.5" step="0.1" value="1.0">
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- 主区域：地图与导航 -->
+        <main class="main-map">
+            <div id="map-canvas"></div>
+
+            <!-- 摇杆层 (Overlay) -->
+            <div class="joystick-overlay">
+                <div class="joystick-container left">
+                    <div id="joystick-left"></div>
+                    <div class="label">前进 / 后退</div>
+                </div>
+                <div class="joystick-container right">
+                    <div id="joystick-right"></div>
+                    <div class="label">左转 / 右转</div>
+                </div>
+            </div>
+
+            <div class="map-overlay">
+                <div class="map-tools">
+                    <button id="btn-mirror-video" class="btn">镜像画面</button>
+                    <button id="btn-stop-nav" class="btn btn-danger">紧急停止</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script src="js/main.js"></script>
+</body>
+</html>

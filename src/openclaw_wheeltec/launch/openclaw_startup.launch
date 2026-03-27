@@ -1,0 +1,71 @@
+<launch>
+  <!-- ============================================================ -->
+  <!-- OpenClaw Startup for WHEELTEC Robot (top_akm_bs)              -->
+  <!-- ============================================================ -->
+
+  <!-- 0. Essential Drivers (WHEELTEC base + lidar + camera) -->
+  <include file="$(find turn_on_wheeltec_robot)/launch/turn_on_wheeltec_robot.launch" />
+  <include file="$(find turn_on_wheeltec_robot)/launch/wheeltec_lidar.launch" />
+
+  <!-- Arguments for one-click toggles -->
+  <arg name="web_ui"     default="true" />
+  <arg name="mapping"    default="false" />
+  <arg name="navigation" default="false" />
+
+  <!-- 1. Identity beacon (device_id = ucar_03) -->
+  <node pkg="openclaw_wheeltec" type="robot_beacon.py" name="openclaw_beacon" output="screen" />
+
+  <!-- 2. LiDAR Skill Server (adapted for WHEELTEC) -->
+  <node pkg="openclaw_wheeltec" type="lidar_skill_server.py" name="lidar_skill_server" output="screen">
+    <param name="~scan_topic" value="/scan" />
+    <param name="~base_frame" value="base_footprint" />
+    <param name="~laser_frame" value="laser" />
+    <param name="~obstacle_threshold" value="0.45" />
+    <param name="~min_noise_points" value="2" />
+  </node>
+
+  <!-- 3. Move Skill Server (Ackermann: forward/backward/turn only) -->
+  <node pkg="openclaw_wheeltec" type="move_skill_server.py" name="move_skill_server" output="screen">
+    <param name="~linear_speed"  value="0.25" />
+    <param name="~angular_speed" value="0.5" />
+    <param name="~move_duration" value="1.0" />
+  </node>
+
+  <!-- 4. Safe Move Server -->
+  <node pkg="openclaw_wheeltec" type="safe_move_server.py" name="safe_move_server" output="screen">
+    <param name="~obstacle_threshold" value="0.45" />
+    <param name="~linear_speed"       value="0.25" />
+  </node>
+
+  <!-- 5. Map Management (Save/Load/List) -->
+  <node pkg="openclaw_wheeltec" type="map_manager.py" name="map_manager" output="screen" />
+
+  <!-- 6. Web Dashboard Core -->
+  <group if="$(arg web_ui)">
+    <!-- Bridge for web-to-ROS communication -->
+    <include file="$(find rosbridge_server)/launch/rosbridge_websocket.launch" />
+
+    <!-- Web server for hosting the files (Port 8000) -->
+    <node pkg="openclaw_wheeltec" type="web_host.py" name="web_dashboard_host" output="screen">
+      <param name="~port" value="8000" />
+    </node>
+
+    <!-- Efficient TF republisher for web -->
+    <node pkg="tf2_web_republisher" type="tf2_web_republisher" name="tf2_web_republisher" />
+
+    <!-- Video streaming server (Port 8080) -->
+    <node pkg="web_video_server" type="web_video_server" name="web_video_server">
+      <param name="port" value="8080" />
+    </node>
+
+    <!-- RGB Camera Driver (WHEELTEC camera launch) -->
+    <include file="$(find turn_on_wheeltec_robot)/launch/wheeltec_camera.launch" />
+  </group>
+
+  <!-- 7. Optional SLAM (gmapping via WHEELTEC's own mapping.launch) -->
+  <include if="$(arg mapping)" file="$(find turn_on_wheeltec_robot)/launch/include/algorithm_gmapping.launch" />
+
+  <!-- 8. Optional Navigation (loaded dynamically via map_manager) -->
+  <!-- Navigation is started dynamically by map_manager when a map is loaded -->
+
+</launch>

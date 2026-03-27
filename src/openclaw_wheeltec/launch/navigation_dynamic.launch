@@ -1,0 +1,22 @@
+<launch>
+  <!-- Dynamic Navigation Launch for WHEELTEC robot -->
+  <!-- Called by map_manager when loading a saved map -->
+
+  <!-- Argument for map file path -->
+  <arg name="map_file" />
+
+  <!-- 1. Map Server -->
+  <node pkg="map_server" name="map_server" type="map_server" args="$(arg map_file)" />
+
+  <!-- 2. AMCL Localization (WHEELTEC's own AMCL config) -->
+  <include file="$(find turn_on_wheeltec_robot)/launch/include/amcl.launch" />
+
+  <!-- 3. TEB Local Planner Navigation (WHEELTEC's own config) -->
+  <include file="$(find turn_on_wheeltec_robot)/launch/include/teb_local_planner.launch">
+    <arg name="car_mode" value="top_akm_bs" />
+  </include>
+
+  <!-- 4. MarkerArray node for visualization -->
+  <node name='send_mark' pkg="turn_on_wheeltec_robot" type="send_mark.py" />
+
+</launch>

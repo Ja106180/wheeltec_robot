@@ -1,0 +1,547 @@
+window.onload = function () {
+    console.log("ROS3D RViz Dashboard (WHEELTEC Ackermann) initializing...");
+
+    function safeUI(id, action) {
+        const el = document.getElementById(id);
+        if (el) action(el);
+    }
+
+    // 1. ROS Connection
+    const ros = new ROSLIB.Ros({ url: 'ws://' + window.location.hostname + ':9090' });
+    ros.on('connection', () => {
+        safeUI('conn-status', el => { el.innerText = '在线'; el.className = 'status-badge online'; });
+        updateMapList();
+    });
+    ros.on('error', () => safeUI('conn-status', el => { el.innerText = '连接错误'; el.className = 'status-badge offline'; }));
+    ros.on('close', () => safeUI('conn-status', el => { el.innerText = '离线'; el.className = 'status-badge offline'; }));
+
+    // 2. ROS3D Viewer
+    const mapCanvas = document.getElementById('map-canvas');
+    const viewer = new ROS3D.Viewer({
+        divID: 'map-canvas',
+        width: mapCanvas.offsetWidth,
+        height: mapCanvas.offsetHeight,
+        antialias: true,
+        background: '#111111',
+        cameraPose: { x: 0, y: 0, z: 15 },
+        displayTips: false
+    });
+
+    window.addEventListener('resize', () => viewer.resize(mapCanvas.offsetWidth, mapCanvas.offsetHeight));
+
+    // 3. Event Management & View Control State
+    const toolOverlay = document.createElement('div');
+    toolOverlay.style.position = 'absolute';
+    toolOverlay.style.top = '0';
+    toolOverlay.style.left = '0';
+    toolOverlay.style.width = '100%';
+    toolOverlay.style.height = '100%';
+    toolOverlay.style.zIndex = '9999';
+    toolOverlay.style.display = 'none';
+    toolOverlay.style.cursor = 'crosshair';
+    toolOverlay.style.touchAction = 'none';
+    mapCanvas.style.position = 'relative';
+    mapCanvas.appendChild(toolOverlay);
+
+    // 4. RViz Layers
+    const grid = new ROS3D.Grid({ num_cells: 20, color: '#222222', lineWidth: 1 });
+    viewer.addObject(grid);
+
+    // WHEELTEC odom frame corresponds to map if localized, but fixed to 'map'
+    const tfClient = new ROSLIB.TFClient({
+        ros: ros,
+        angularThres: 0.01,
+        transThres: 0.01,
+        rate: 5.0,
+        fixedFrame: 'map'
+    });
+
+    new ROS3D.OccupancyGridClient({
+        ros: ros,
+        tfClient: tfClient,
+        rootObject: viewer.scene,
+        continuous: true,
+        color: { r: 255, g: 255, b: 255, a: 1.0 },
+        opacity: 0.8
+    });
+
+    // WHEELTEC scan topic is /scan
+    new ROS3D.LaserScan({
+        ros: ros,
+        tfClient: tfClient,
+        rootObject: viewer.scene,
+        topic: '/scan',
+        material: { size: 0.12, color: 0xff3366, transparent: true, opacity: 0.8 }
+    });
+
+    // Robot & Trajectory (WHEELTEC robot tends to be slightly larger, e.g. 0.40m x 0.30m)
+    const robotBox = new THREE.Mesh(
+        new THREE.BoxGeometry(0.40, 0.30, 0.15),
+        new THREE.MeshBasicMaterial({ color: 0x00ffcc, transparent: true, opacity: 0.4 })
+    );
+    const boxLines = new THREE.LineSegments(new THREE.EdgesGeometry(robotBox.geometry), new THREE.LineBasicMaterial({ color: 0x00ffcc, linewidth: 2 }));
+    const axes = new THREE.AxesHelper(0.5);
+    const arrowHelper = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0.10), 0.3, 0xffcc00);
+
+    const robotContainer = new THREE.Object3D();
+    robotContainer.add(robotBox, boxLines, axes, arrowHelper);
+    robotContainer.visible = false;
+    viewer.scene.add(robotContainer);
+
+    const trailLine = new THREE.Line(
+        new THREE.BufferGeometry().addAttribute('position', new THREE.BufferAttribute(new Float32Array(300), 3)),
+        new THREE.LineBasicMaterial({ color: 0x00ffcc, transparent: true, opacity: 0.6, linewidth: 2 })
+    );
+    trailLine.frustumCulled = false;
+    viewer.scene.add(trailLine);
+
+    let trailHistory = [];
+    let lastPose = { x: 0, y: 0 };
+    // WHEELTEC base frame is base_footprint
+    tfClient.subscribe('base_footprint', (tf) => {
+        robotContainer.position.set(tf.translation.x, tf.translation.y, 0.05);
+        robotContainer.quaternion.set(tf.rotation.x, tf.rotation.y, tf.rotation.z, tf.rotation.w);
+        robotContainer.visible = true;
+        safeUI('robot-pose', el => el.innerText = `${tf.translation.x.toFixed(2)}, ${tf.translation.y.toFixed(2)}`);
+        
+        // --- Patrol System ---
+        if (isPatrolling && currentPatrolIndex < patrolPoints.length) {
+            const target = patrolPoints[currentPatrolIndex];
+            const dist = Math.hypot(tf.translation.x - target.x, tf.translation.y - target.y);
+            
+            if (dist < 0.4) {
+                currentPatrolIndex++;
+                if (currentPatrolIndex < patrolPoints.length) {
+                    const nextTarget = patrolPoints[currentPatrolIndex];
+                    goalTopic.publish(new ROSLIB.Message({
+                        header: { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' },
+                        pose: { position: { x: nextTarget.x, y: nextTarget.y, z: 0 }, orientation: { x: nextTarget.qx, y: nextTarget.qy, z: nextTarget.qz, w: nextTarget.qw } }
+                    }));
+                    console.log(`[巡航系统] 顺利打卡第 ${currentPatrolIndex} 个点，无缝奔向第 ${currentPatrolIndex + 1} 个点...`);
+                } else {
+                    isPatrolling = false;
+                    console.log("[巡航系统] 到达终点，收工！");
+                    const tip = document.createElement('div');
+                    tip.innerText = "✅ 全自动巡航任务圆满完成！";
+                    tip.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#4caf50;color:#fff;padding:10px 20px;border-radius:5px;z-index:100000;box-shadow:0 2px 10px rgba(0,0,0,0.5);";
+                    document.body.appendChild(tip);
+                    setTimeout(() => tip.remove(), 4000);
+                }
+            }
+        }
+
+        if (Math.pow(tf.translation.x - lastPose.x, 2) + Math.pow(tf.translation.y - lastPose.y, 2) > 0.01) {
+            trailHistory.push(new THREE.Vector3(tf.translation.x, tf.translation.y, 0.02));
+            if (trailHistory.length > 100) trailHistory.shift();
+            const posAttr = trailLine.geometry.attributes.position;
+            for (let i = 0; i < 100; i++) {
+                const pt = trailHistory[i] || trailHistory[trailHistory.length - 1] || new THREE.Vector3();
+                posAttr.array[i * 3] = pt.x; posAttr.array[i * 3 + 1] = pt.y; posAttr.array[i * 3 + 2] = pt.z;
+            }
+            posAttr.needsUpdate = true;
+            lastPose = { x: tf.translation.x, y: tf.translation.y };
+        }
+    });
+
+    // 5. RViz Interaction
+    let currentTool = 'none';
+    let isDragging = false;
+    let dragStartPos = null;
+    
+    let rectMesh = null;
+    const clearRegionClient = new ROSLIB.Service({ ros: ros, name: '/map_manager/clear_region', serviceType: 'openclaw_wheeltec/ClearRegion' });
+
+    // 6. Multi-point Patrol
+    let patrolPoints = [];
+    let isPatrolling = false;
+    let currentPatrolIndex = 0;
+    const patrolGroup = new THREE.Object3D();
+    viewer.scene.add(patrolGroup);
+
+    const interactionArrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0.15), 0.6, 0x00ff00, 0.2, 0.1);
+    interactionArrow.line.material.linewidth = 4;
+    interactionArrow.visible = false;
+    viewer.scene.add(interactionArrow);
+
+    const initialPoseTopic = new ROSLIB.Topic({ ros: ros, name: '/initialpose', messageType: 'geometry_msgs/PoseWithCovarianceStamped' });
+    const goalTopic = new ROSLIB.Topic({ ros: ros, name: '/move_base_simple/goal', messageType: 'geometry_msgs/PoseStamped' });
+
+    function getMousePos(event) {
+        const rect = mapCanvas.getBoundingClientRect();
+        const clientX = event.clientX !== undefined ? event.clientX : (event.touches && event.touches.length > 0 ? event.touches[0].clientX : 0);
+        const clientY = event.clientY !== undefined ? event.clientY : (event.touches && event.touches.length > 0 ? event.touches[0].clientY : 0);
+
+        const mouse = new THREE.Vector2(
+            ((clientX - rect.left) / mapCanvas.offsetWidth) * 2 - 1,
+            -((clientY - rect.top) / mapCanvas.offsetHeight) * 2 + 1
+        );
+        const raycaster = new THREE.Raycaster();
+        raycaster.setFromCamera(mouse, viewer.camera);
+        const target = new THREE.Vector3(NaN, NaN, NaN);
+        raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), target);
+        return target;
+    }
+
+    toolOverlay.addEventListener('pointerdown', (e) => {
+        if (currentTool === 'none') return;
+        
+        e.stopPropagation();
+        e.preventDefault();
+        if (toolOverlay.setPointerCapture) toolOverlay.setPointerCapture(e.pointerId);
+        
+        const pos = getMousePos(e);
+        if (!isFinite(pos.x) || !isFinite(pos.y)) return;
+
+        isDragging = true;
+        dragStartPos = pos;
+        dragStartPos.z = 0.15;
+        
+        if (currentTool === 'clear_noise') {
+            if (!rectMesh) {
+                const geo = new THREE.PlaneGeometry(1, 1);
+                const mat = new THREE.MeshBasicMaterial({ color: 0xff3366, transparent: true, opacity: 0.4, side: THREE.DoubleSide });
+                rectMesh = new THREE.Mesh(geo, mat);
+                rectMesh.position.z = 0.1;
+                viewer.scene.add(rectMesh);
+            }
+            rectMesh.scale.set(0.001, 0.001, 1);
+            rectMesh.position.set(pos.x, pos.y, 0.1);
+            rectMesh.visible = true;
+            return;
+        }
+
+        interactionArrow.position.copy(dragStartPos);
+        interactionArrow.setDirection(new THREE.Vector3(1, 0, 0));
+        interactionArrow.setLength(0.6);
+        if (interactionArrow.line && interactionArrow.line.material) interactionArrow.line.material.color.setHex(0x00ff00);
+        if (interactionArrow.cone && interactionArrow.cone.material) interactionArrow.cone.material.color.setHex(0x00ff00);
+        interactionArrow.visible = true;
+    });
+
+    toolOverlay.addEventListener('pointermove', (e) => {
+        if (!isDragging) return;
+        e.stopPropagation();
+        e.preventDefault();
+
+        const dragCurrentPos = getMousePos(e);
+        if (!isFinite(dragCurrentPos.x) || !isFinite(dragCurrentPos.y)) return;
+
+        if (currentTool === 'clear_noise' && rectMesh) {
+            const width = Math.abs(dragCurrentPos.x - dragStartPos.x);
+            const height = Math.abs(dragCurrentPos.y - dragStartPos.y);
+            rectMesh.scale.set(Math.max(width, 0.02), Math.max(height, 0.02), 1);
+            rectMesh.position.x = (dragStartPos.x + dragCurrentPos.x) / 2;
+            rectMesh.position.y = (dragStartPos.y + dragCurrentPos.y) / 2;
+            return;
+        }
+
+        const dir = new THREE.Vector3().subVectors(dragCurrentPos, dragStartPos);
+        dir.z = 0;
+        
+        if (dir.length() > 0.02) {
+            interactionArrow.setDirection(dir.normalize());
+            interactionArrow.setLength(Math.max(0.6, dir.length()));
+        }
+    });
+
+    toolOverlay.addEventListener('pointerup', (e) => {
+        if (!isDragging) return;
+        e.stopPropagation();
+        e.preventDefault();
+        
+        isDragging = false;
+        
+        const endPos = getMousePos(e);
+        if (!isFinite(endPos.x) || !isFinite(endPos.y)) {
+            if (rectMesh) rectMesh.visible = false;
+            interactionArrow.visible = false;
+            setTool('none');
+            return;
+        }
+
+        if (currentTool === 'clear_noise') {
+            const mapSelect = document.getElementById('select-maps');
+            const mapName = mapSelect ? mapSelect.value : null;
+            if (!mapName) {
+                if (rectMesh) rectMesh.visible = false;
+                alert("请先在左侧选择当前正在使用的地图名称再进行清理！");
+                setTool('none');
+                return;
+            }
+            const x_min = Math.min(dragStartPos.x, endPos.x);
+            const x_max = Math.max(dragStartPos.x, endPos.x);
+            const y_min = Math.min(dragStartPos.y, endPos.y);
+            const y_max = Math.max(dragStartPos.y, endPos.y);
+
+            if (Math.abs(x_max - x_min) < 0.1 || Math.abs(y_max - y_min) < 0.1) {
+                if (rectMesh) rectMesh.visible = false;
+                setTool('none');
+            } else {
+                const box = document.createElement('div');
+                box.style.position = 'fixed';
+                box.style.top = '50%';
+                box.style.left = '50%';
+                box.style.transform = 'translate(-50%, -50%)';
+                box.style.background = '#222';
+                box.style.border = '2px solid #ff3366';
+                box.style.padding = '25px';
+                box.style.zIndex = '100000';
+                box.style.color = '#fff';
+                box.style.borderRadius = '10px';
+                box.style.textAlign = 'center';
+                
+                box.innerHTML = `
+                    <h3 style="color:#ff3366; margin-top:0;">⚠️ 地图修编确认</h3>
+                    <p style="font-size:16px;">您即将永久擦除红色框选的这一块区域信息！<br/>操作不可逆，请确认是否继续？</p>
+                    <div style="display:flex; justify-content:space-around; margin-top:25px;">
+                        <button id="btn-cancel-clear" class="btn" style="flex:1; margin-right:10px;">点错了取消</button>
+                        <button id="btn-confirm-clear" class="btn btn-danger" style="flex:1; margin-left:10px;">马上清除</button>
+                    </div>
+                `;
+                document.body.appendChild(box);
+
+                document.getElementById('btn-cancel-clear').onclick = () => {
+                    document.body.removeChild(box);
+                    if (rectMesh) rectMesh.visible = false;
+                    setTool('none');
+                };
+
+                document.getElementById('btn-confirm-clear').onclick = () => {
+                    document.body.removeChild(box);
+                    if (rectMesh) rectMesh.visible = false;
+                    
+                    const req = new ROSLIB.ServiceRequest({ map_name: mapName, x_min: x_min, y_min: y_min, x_max: x_max, y_max: y_max });
+                    clearRegionClient.callService(req, (res) => {
+                        const tip = document.createElement('div');
+                        tip.innerText = "执行结果: \n" + res.message;
+                        tip.style.position = 'fixed';
+                        tip.style.top = '10%'; tip.style.left = '50%'; tip.style.transform = 'translateX(-50%)';
+                        tip.style.background = '#4caf50'; tip.style.color = '#fff';
+                        tip.style.padding = '10px 20px'; tip.style.borderRadius = '5px'; tip.style.zIndex='100000';
+                        document.body.appendChild(tip);
+                        setTimeout(() => document.body.removeChild(tip), 3000);
+                    });
+                    setTool('none');
+                };
+            }
+            return;
+        }
+
+        interactionArrow.visible = false;
+
+        const dir = new THREE.Vector3().subVectors(endPos, dragStartPos);
+        dir.z = 0;
+        let yaw = Math.atan2(dir.y, dir.x);
+        if (dir.length() < 0.02) yaw = 0;
+
+        const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
+        const rosHeader = { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' };
+
+        if (currentTool === 'patrol_add') {
+            patrolPoints.push({
+                x: dragStartPos.x, y: dragStartPos.y,
+                qx: q.x, qy: q.y, qz: q.z, qw: q.w
+            });
+            drawPatrolRoute();
+            return;
+        }
+
+        if (currentTool === 'pose') {
+            initialPoseTopic.publish(new ROSLIB.Message({
+                header: rosHeader,
+                pose: {
+                    pose: { position: { x: dragStartPos.x, y: dragStartPos.y, z: 0 }, orientation: { x: q.x, y: q.y, z: q.z, w: q.w } },
+                    covariance: [0.25,0,0,0,0,0, 0,0.25,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0, 0,0,0,0,0,0.06]
+                }
+            }));
+        } else if (currentTool === 'goal') {
+            goalTopic.publish(new ROSLIB.Message({
+                header: rosHeader,
+                pose: { position: { x: dragStartPos.x, y: dragStartPos.y, z: 0 }, orientation: { x: q.x, y: q.y, z: q.z, w: q.w } }
+            }));
+        }
+        setTool('none');
+    });
+
+    toolOverlay.addEventListener('pointercancel', (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        if (rectMesh) rectMesh.visible = false;
+        interactionArrow.visible = false;
+        setTool('none');
+    });
+
+    function drawPatrolRoute() {
+        while(patrolGroup.children.length > 0) {
+            patrolGroup.remove(patrolGroup.children[0]);
+        }
+        if (patrolPoints.length === 0) return;
+
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(patrolPoints.length * 3);
+        patrolPoints.forEach((pt, i) => {
+            positions[i*3] = pt.x;
+            positions[i*3+1] = pt.y;
+            positions[i*3+2] = 0.05;
+        });
+        
+        if (geometry.setAttribute) {
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        } else if (geometry.addAttribute) {
+            geometry.addAttribute('position', new THREE.BufferAttribute(positions, 3));
+        }
+        
+        const lineMaterial = new THREE.LineBasicMaterial({ color: 0xffaa00, linewidth: 3 });
+        patrolGroup.add(new THREE.Line(geometry, lineMaterial));
+
+        const sphereGeo = new THREE.SphereGeometry(0.12, 16, 16);
+        const matNormal = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+        const matEnd = new THREE.MeshBasicMaterial({ color: 0xff3366 });
+
+        patrolPoints.forEach((pt, index) => {
+            const sphere = new THREE.Mesh(sphereGeo, index === patrolPoints.length - 1 ? matEnd : matNormal);
+            sphere.position.set(pt.x, pt.y, 0.05);
+            patrolGroup.add(sphere);
+        });
+    }
+
+    function setTool(tool) {
+        if (currentTool === tool) tool = 'none';
+        currentTool = tool;
+        safeUI('btn-pose-estimate', el => el.classList.toggle('btn-primary', tool === 'pose'));
+        safeUI('btn-nav-goal', el => el.classList.toggle('btn-primary', tool === 'goal'));
+        safeUI('btn-patrol-add', el => el.classList.toggle('btn-primary', tool === 'patrol_add'));
+        safeUI('btn-clear-noise', el => {
+            if (tool === 'clear_noise') {
+                el.style.backgroundColor = '#ff3366';
+                el.style.color = '#ffffff';
+            } else {
+                el.style.backgroundColor = '';
+                el.style.color = '#ff3366';
+            }
+        });
+
+        if (tool !== 'none') {
+            toolOverlay.style.display = 'block';
+        } else {
+            toolOverlay.style.display = 'none';
+        }
+    }
+
+    safeUI('btn-pose-estimate', el => el.onclick = () => setTool('pose'));
+    safeUI('btn-nav-goal', el => el.onclick = () => setTool('goal'));
+    safeUI('btn-clear-noise', el => el.onclick = () => setTool('clear_noise'));
+    safeUI('btn-patrol-add', el => el.onclick = () => setTool('patrol_add'));
+
+    safeUI('btn-patrol-clear', el => el.onclick = () => {
+        isPatrolling = false;
+        patrolPoints = [];
+        drawPatrolRoute();
+    });
+
+    safeUI('btn-patrol-start', el => el.onclick = () => {
+        if (patrolPoints.length === 0) {
+            alert("司令，路线还没画呢！请先点击【地图落子标点】在图上布防！");
+            return;
+        }
+        setTool('none');
+        isPatrolling = true;
+        currentPatrolIndex = 0;
+        
+        const first = patrolPoints[0];
+        goalTopic.publish(new ROSLIB.Message({
+            header: { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' },
+            pose: { position: { x: first.x, y: first.y, z: 0 }, orientation: { x: first.qx, y: first.qy, z: first.qz, w: first.qw } }
+        }));
+    });
+
+    // 6. Dual Joystick (Ackermann style)
+    const cmdVelTopic = new ROSLIB.Topic({ ros: ros, name: '/cmd_vel', messageType: 'geometry_msgs/Twist' });
+    let moveVel = { x: 0, y: 0, r: 0 };
+    let activeJoysticks = 0;
+    const inputL = document.getElementById('input-linear');
+    const inputA = document.getElementById('input-angular');
+
+    // Left joystick: ONLY forward/backward
+    try {
+        const lZone = document.getElementById('joystick-left');
+        if (lZone) {
+            const managerL = nipplejs.create({ zone: lZone, mode: 'static', position: { left: '50%', top: '50%' }, color: '#00ffcc', lockY: true });
+            managerL.on('move', (evt, data) => {
+                const dist = Math.min(data.distance / 75, 1.0);
+                const max = (inputL ? parseFloat(inputL.value) : 0.2) || 0.2;
+                // Since it's lockY, we only care about up/down. Let's use the explicit y-distance.
+                const vectorY = data.vector.y; // positive is up
+                moveVel.x = vectorY * max;
+                moveVel.y = 0; // Explicitly zero for Ackermann
+            });
+            managerL.on('start', () => activeJoysticks++);
+            managerL.on('end', () => { activeJoysticks--; moveVel.x = 0; moveVel.y = 0; if (activeJoysticks <= 0) sendStop(); });
+        }
+        // Right joystick: ONLY left/right rotation
+        const rZone = document.getElementById('joystick-right');
+        if (rZone) {
+            const managerR = nipplejs.create({ zone: rZone, mode: 'static', position: { left: '50%', top: '50%' }, color: '#ff3366', lockX: true });
+            managerR.on('move', (evt, data) => {
+                const max = (inputA ? parseFloat(inputA.value) : 1.0) || 1.0;
+                const vectorX = data.vector.x; // positive is right
+                // Left is positive rotation (standard ROS body frame)
+                moveVel.r = -vectorX * max;
+            });
+            managerR.on('start', () => activeJoysticks++);
+            managerR.on('end', () => { activeJoysticks--; moveVel.r = 0; if (activeJoysticks <= 0) sendStop(); });
+        }
+    } catch(e) { console.error(e); }
+
+    function sendStop() { cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } })); }
+    setInterval(() => { if (activeJoysticks > 0) cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: moveVel.x, y: moveVel.y, z: 0 }, angular: { x: 0, y: 0, z: moveVel.r } })); }, 50);
+
+    // 7. Video & Services
+    const video = document.getElementById('video-feed');
+    if (video) video.src = 'http://' + window.location.hostname + ':8080/stream?topic=/usb_cam/image_raw';
+    safeUI('btn-mirror-video', el => el.onclick = () => video && video.classList.toggle('mirror'));
+    
+    safeUI('btn-stop-nav', el => el.onclick = () => {
+        isPatrolling = false;
+        new ROSLIB.Topic({ ros: ros, name: '/move_base/cancel', messageType: 'actionlib_msgs/GoalID' }).publish(new ROSLIB.Message({}));
+        sendStop();
+    });
+
+    // 8. Map Management
+    function updateMapList() {
+        new ROSLIB.Service({ ros: ros, name: '/map_manager/list_maps', serviceType: 'openclaw_wheeltec/ListMaps' }).callService(new ROSLIB.ServiceRequest({}), (res) => {
+            if (res.success) {
+                safeUI('select-maps', select => {
+                    select.innerHTML = '<option value="">-- 请选择 --</option>';
+                    res.maps.forEach(m => {
+                        const opt = document.createElement('option');
+                        opt.value = m; opt.innerText = m;
+                        select.appendChild(opt);
+                    });
+                });
+            }
+        });
+    }
+    safeUI('btn-start-mapping', el => el.onclick = () => {
+        new ROSLIB.Service({ ros: ros, name: '/map_manager/start_mapping', serviceType: 'std_srvs/Trigger' }).callService(new ROSLIB.ServiceRequest({}), (res) => { alert(res.message); if(res.success) el.classList.add('btn-primary'); });
+    });
+    safeUI('btn-save-map', el => el.onclick = () => {
+        const name = prompt("请输入地图名称：", "map_" + new Date().getHours() + new Date().getMinutes());
+        if (name) new ROSLIB.Service({ ros: ros, name: '/map_manager/save_map', serviceType: 'openclaw_wheeltec/SaveMap' }).callService(new ROSLIB.ServiceRequest({ map_name: name }), (res) => { alert(res.message); updateMapList(); });
+    });
+    safeUI('btn-load-map', el => el.onclick = () => {
+        const name = document.getElementById('select-maps').value;
+        if (name) new ROSLIB.Service({ ros: ros, name: '/map_manager/load_map', serviceType: 'openclaw_wheeltec/LoadMap' }).callService(new ROSLIB.ServiceRequest({ map_name: name }), (res) => { alert(res.message); safeUI('btn-start-mapping', b => b.classList.remove('btn-primary')); });
+    });
+    safeUI('btn-delete-map', el => el.onclick = () => {
+        const name = document.getElementById('select-maps').value;
+        if (name && confirm("确定要删除地图 [" + name + "] 吗？")) {
+            new ROSLIB.Service({ ros: ros, name: '/map_manager/delete_map', serviceType: 'openclaw_wheeltec/DeleteMap' }).callService(new ROSLIB.ServiceRequest({ map_name: name }), (res) => { alert(res.message); updateMapList(); });
+        }
+    });
+
+    // Fix button layouts slightly by resetting the class correctly
+    window.addEventListener('load', () => {
+        setTimeout(updateMapList, 1500); 
+    });
+};
