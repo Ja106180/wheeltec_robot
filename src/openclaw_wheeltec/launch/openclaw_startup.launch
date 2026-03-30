@@ -58,8 +58,8 @@
       <param name="port" value="8080" />
     </node>
 
-    <!-- RGB Camera Driver (WHEELTEC camera launch) -->
-    <include file="$(find turn_on_wheeltec_robot)/launch/wheeltec_camera.launch" />
+    <!-- RGB Camera Driver (usb_cam launch) -->
+    <include file="$(find usb_cam)/launch/usb_cam-test.launch" />
   </group>
 
   <!-- 7. Optional SLAM (gmapping via WHEELTEC's own mapping.launch) -->

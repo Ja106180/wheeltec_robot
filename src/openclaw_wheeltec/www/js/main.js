@@ -494,7 +494,14 @@ window.onload = function () {
     } catch(e) { console.error(e); }
 
     function sendStop() { cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } })); }
-    setInterval(() => { if (activeJoysticks > 0) cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: moveVel.x, y: moveVel.y, z: 0 }, angular: { x: 0, y: 0, z: moveVel.r } })); }, 50);
+    setInterval(() => { 
+        if (activeJoysticks > 0) {
+            let actual_r = moveVel.r;
+            // 对于阿克曼倒车，反转角速度使得打方向盘的方向符合直觉
+            if (moveVel.x < 0) actual_r = -actual_r;
+            cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: moveVel.x, y: moveVel.y, z: 0 }, angular: { x: 0, y: 0, z: actual_r } })); 
+        }
+    }, 50);
 
     // 7. Video & Services
     const video = document.getElementById('video-feed');
