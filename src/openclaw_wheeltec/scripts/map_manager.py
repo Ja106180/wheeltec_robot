@@ -13,6 +13,7 @@ import rospy
 import os
 import subprocess
 import signal
+import rospkg
 from std_srvs.srv import Trigger, TriggerResponse
 from openclaw_wheeltec.srv import SaveMap, SaveMapResponse, ListMaps, ListMapsResponse, LoadMap, LoadMapResponse, DeleteMap, DeleteMapResponse, ClearRegion, ClearRegionResponse
 import yaml
@@ -67,12 +68,12 @@ class MapManager:
                 self.map_server_process = None
 
             rospy.loginfo("Starting Mapping (gmapping for WHEELTEC)...")
-            # Only start the gmapping algorithm — the base driver, lidar, and TF
-            # are already running from openclaw_startup.launch.
-            # Launching the full mapping.launch would cause node name conflicts.
-            self.mapping_process = subprocess.Popen([
-                "roslaunch", "turn_on_wheeltec_robot", "launch/include/algorithm_gmapping.launch"
-            ])
+            # Using absolute path via rospkg is safer than relative strings
+            rp = rospkg.RosPack()
+            pkg_path = rp.get_path('turn_on_wheeltec_robot')
+            launch_path = os.path.join(pkg_path, 'launch', 'include', 'algorithm_gmapping.launch')
+            
+            self.mapping_process = subprocess.Popen(["roslaunch", launch_path])
             return TriggerResponse(success=True, message="Mapping started (gmapping).")
         except Exception as e:
             return TriggerResponse(success=False, message=str(e))
@@ -93,8 +94,12 @@ class MapManager:
                 self.map_server_process.send_signal(signal.SIGINT)
 
             rospy.loginfo("Loading map & starting navigation: %s", map_path)
-            # Start WHEELTEC navigation stack (AMCL + TEB)
-            cmd = ["roslaunch", "openclaw_wheeltec", "navigation_dynamic.launch", "map_file:=" + map_path]
+            # Find the dynamic navigation launch file within openclaw_wheeltec
+            rp = rospkg.RosPack()
+            pkg_path = rp.get_path('openclaw_wheeltec')
+            nav_launch_path = os.path.join(pkg_path, 'launch', 'navigation_dynamic.launch')
+            
+            cmd = ["roslaunch", nav_launch_path, "map_file:=" + map_path]
             self.map_server_process = subprocess.Popen(cmd)
             return LoadMapResponse(success=True, message="Map loaded and Navigation started.")
         except Exception as e:
