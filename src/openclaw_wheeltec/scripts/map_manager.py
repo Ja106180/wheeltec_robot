@@ -67,10 +67,11 @@ class MapManager:
                 self.map_server_process = None
 
             rospy.loginfo("Starting Mapping (gmapping for WHEELTEC)...")
-            # Launch gmapping — note: the base driver and lidar are already running
-            # via openclaw_startup.launch, so we only start the gmapping algorithm
+            # Only start the gmapping algorithm — the base driver, lidar, and TF
+            # are already running from openclaw_startup.launch.
+            # Launching the full mapping.launch would cause node name conflicts.
             self.mapping_process = subprocess.Popen([
-                "roslaunch", "turn_on_wheeltec_robot", "mapping.launch"
+                "roslaunch", "turn_on_wheeltec_robot", "launch/include/algorithm_gmapping.launch"
             ])
             return TriggerResponse(success=True, message="Mapping started (gmapping).")
         except Exception as e:
