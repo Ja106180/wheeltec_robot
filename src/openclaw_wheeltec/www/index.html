@@ -35,6 +35,7 @@
                 <h3>摄像头画面</h3>
                 <div class="video-container">
                     <img id="video-feed" class="mirror" src="" alt="等待画面..." />
+                    <script>document.getElementById('video-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/rgb/image_raw';</script>
                 </div>
             </div>
 
