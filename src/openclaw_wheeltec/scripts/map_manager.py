@@ -42,6 +42,28 @@ class MapManager:
         rospy.loginfo("Map Manager started (WHEELTEC). Directory: %s", self.maps_dir)
         rospy.spin()
 
+    def stop_process(self, process):
+        """Robustly stop a process with SIGINT, wait, and SIGKILL if necessary."""
+        if process and process.poll() is None:
+            rospy.loginfo("Stopping process (PID: %d)...", process.pid)
+            try:
+                process.send_signal(signal.SIGINT)
+                # Wait up to 5 seconds for it to exit
+                for _ in range(50):
+                    if process.poll() is not None:
+                        rospy.loginfo("Process stopped cleanly.")
+                        return True
+                    rospy.sleep(0.1)
+                
+                # If still alive, force kill
+                rospy.logwarn("Process still alive, sending SIGKILL.")
+                process.kill()
+                process.wait()
+                return True
+            except Exception as e:
+                rospy.logerr("Error stopping process: %s", str(e))
+        return False
+
     def handle_list_maps(self, req):
         files = os.listdir(self.maps_dir)
         maps = [f.replace('.yaml', '') for f in files if f.endswith('.yaml')]
@@ -62,10 +84,11 @@ class MapManager:
             return TriggerResponse(success=False, message="Mapping already in progress.")
 
         try:
-            # Kill existing map server if any
+            # Stop existing map server / navigation if any
             if self.map_server_process:
-                self.map_server_process.send_signal(signal.SIGINT)
+                self.stop_process(self.map_server_process)
                 self.map_server_process = None
+                rospy.sleep(1.0) # Grace period for ROS master cleanup
 
             rospy.loginfo("Starting Mapping (gmapping for WHEELTEC)...")
             # Using absolute path via rospkg is safer than relative strings
@@ -86,12 +109,14 @@ class MapManager:
         try:
             # Stop mapping if running
             if self.mapping_process:
-                self.mapping_process.send_signal(signal.SIGINT)
+                self.stop_process(self.mapping_process)
                 self.mapping_process = None
+                rospy.sleep(1.0)
 
-            # Stop previous map server
+            # Stop previous map server / navigation
             if self.map_server_process:
-                self.map_server_process.send_signal(signal.SIGINT)
+                self.stop_process(self.map_server_process)
+                rospy.sleep(1.0)
 
             rospy.loginfo("Loading map & starting navigation: %s", map_path)
             # Find the dynamic navigation launch file within openclaw_wheeltec

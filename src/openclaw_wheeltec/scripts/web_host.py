@@ -16,6 +16,10 @@ class MyHandler(SimpleHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Origin', '*')
         SimpleHTTPRequestHandler.end_headers(self)
 
+class ThreadedTCPServer(SocketServer.ThreadingMixIn, SocketServer.TCPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
 def start_server():
     rospy.init_node('web_dashboard_host')
     port = rospy.get_param('~port', 8000)
@@ -25,8 +29,7 @@ def start_server():
     www_path = os.path.join(package_path, 'www')
     os.chdir(www_path)
 
-    SocketServer.TCPServer.allow_reuse_address = True
-    httpd = SocketServer.TCPServer(("", port), MyHandler)
+    httpd = ThreadedTCPServer(("", port), MyHandler)
 
     rospy.loginfo("Web Dashboard hosting at http://0.0.0.0:%d", port)
     rospy.loginfo("Serving files from: %s", www_path)
