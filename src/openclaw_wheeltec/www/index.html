@@ -35,7 +35,7 @@
                 <h3>摄像头画面</h3>
                 <div class="video-container">
                     <img id="video-feed" class="mirror" src="" alt="等待画面..." />
-                    <script>document.getElementById('video-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/rgb/image_raw';</script>
+                    <script>document.getElementById('video-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/rgb/image_raw&quality=30&width=320&max_rate=10';</script>
                 </div>
             </div>
 
@@ -43,7 +43,7 @@
                 <h3>深度摄像头</h3>
                 <div class="video-container">
                     <img id="depth-feed" src="" alt="等待深度画面..." />
-                    <script>document.getElementById('depth-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/depth/image';</script>
+                    <script>document.getElementById('depth-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/depth/image&quality=30&width=320&max_rate=10';</script>
                 </div>
             </div>
 
