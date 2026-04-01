@@ -136,7 +136,7 @@
             const dot = document.getElementById('dot');
             const statusText = document.getElementById('status-text');
 
-            const videoUrl = 'http://' + window.location.hostname + ':8080/stream?topic=/usb_cam/image_raw';
+            const videoUrl = 'http://' + window.location.hostname + ':8080/stream?topic=/camera/rgb/image_raw';
             streamImg.src = videoUrl;
 
             streamImg.onload = () => {

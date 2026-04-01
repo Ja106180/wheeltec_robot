@@ -505,7 +505,7 @@ window.onload = function () {
 
     // 7. Video & Services
     const video = document.getElementById('video-feed');
-    if (video) video.src = 'http://' + window.location.hostname + ':8080/stream?topic=/usb_cam/image_raw';
+    if (video) video.src = 'http://' + window.location.hostname + ':8080/stream?topic=/camera/rgb/image_raw';
     safeUI('btn-mirror-video', el => el.onclick = () => video && video.classList.toggle('mirror'));
     
     safeUI('btn-stop-nav', el => el.onclick = () => {
