@@ -39,6 +39,14 @@
                 </div>
             </div>
 
+            <div class="panel camera-panel">
+                <h3>深度摄像头</h3>
+                <div class="video-container">
+                    <img id="depth-feed" src="" alt="等待深度画面..." />
+                    <script>document.getElementById('depth-feed').src='http://'+location.hostname+':8080/stream?topic=/camera/depth/image';</script>
+                </div>
+            </div>
+
             <div class="panel map-mgmt-panel">
                 <h3>地图管理</h3>
                 <div class="control-group">
