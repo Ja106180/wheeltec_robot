@@ -74,14 +74,19 @@ window.onload = function () {
         material: { size: 0.12, color: 0xff3366, transparent: true, opacity: 0.8 }
     });
 
-    // Robot & Trajectory (WHEELTEC robot tends to be slightly larger, e.g. 0.40m x 0.30m)
+    // Robot & Trajectory (WHEELTEC Ackermann dimensions: 0.83m x 0.56m)
     const robotBox = new THREE.Mesh(
-        new THREE.BoxGeometry(0.40, 0.30, 0.15),
+        new THREE.BoxGeometry(0.83, 0.56, 0.20),
         new THREE.MeshBasicMaterial({ color: 0x00ffcc, transparent: true, opacity: 0.4 })
     );
+    // Align visual center with footprint (Midpoint between front 0.7m and rear -0.13m)
+    robotBox.position.set(0.285, 0, 0.10); 
+
     const boxLines = new THREE.LineSegments(new THREE.EdgesGeometry(robotBox.geometry), new THREE.LineBasicMaterial({ color: 0x00ffcc, linewidth: 2 }));
-    const axes = new THREE.AxesHelper(0.5);
-    const arrowHelper = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0.10), 0.3, 0xffcc00);
+    boxLines.position.copy(robotBox.position);
+
+    const axes = new THREE.AxesHelper(0.8);
+    const arrowHelper = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 0.20), 0.5, 0xffcc00);
 
     const robotContainer = new THREE.Object3D();
     robotContainer.add(robotBox, boxLines, axes, arrowHelper);
