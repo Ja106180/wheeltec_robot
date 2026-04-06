@@ -88,6 +88,12 @@ class LidarSkillServer(object):
             points = []
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
                 lx, ly = p[0], p[1]
+                
+                # WHEELTEC雷达特性：当扫描到无穷远（空旷无障碍物）时，雷达会返回距离 0.0
+                # 必须将其过滤，否则它会被当做紧贴着雷达的假障碍物！
+                if lx * lx + ly * ly < 0.001:
+                    continue
+
                 bx = cos_yaw * lx - sin_yaw * ly + tx
                 by = sin_yaw * lx + cos_yaw * ly + ty
                 dist = math.sqrt(bx * bx + by * by)
@@ -104,12 +110,6 @@ class LidarSkillServer(object):
         x, y, z, w = q
         yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
         return math.cos(yaw), math.sin(yaw)
-
-    def _is_inside_robot(self, bx, by):
-        margin = 0.10 # 10cm self-exclusion margin
-        in_x = -(self._rear_offset + margin) <= bx <= (self._front_offset + margin)
-        in_y = -(self._side_offset + margin) <= by <= (self._side_offset + margin)
-        return in_x and in_y
 
     @staticmethod
     def _in_sector(bx, by, direction):
@@ -138,9 +138,6 @@ class LidarSkillServer(object):
         dynamic_threshold = offset + threshold_m
 
         for bx, by, dist in self._latest_points:
-            if self._is_inside_robot(bx, by):
-                continue
-
             if self._in_sector(bx, by, direction):
                 valid_count += 1
                 if dist <= dynamic_threshold:
