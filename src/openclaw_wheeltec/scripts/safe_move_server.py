@@ -42,6 +42,7 @@ class SafeMoveServer(object):
         self._safe_distance      = rospy.get_param("~safe_distance",     0.45)
         self._front_offset       = rospy.get_param("~front_offset",      0.70)
         self._rear_offset        = rospy.get_param("~rear_offset",       0.13)
+        self._side_offset        = rospy.get_param("~side_offset",       0.28)
         self._linear_speed       = rospy.get_param("~linear_speed",      0.25)
         self._max_duration      = rospy.get_param("~max_duration",       10.0)
         self._check_rate        = rospy.get_param("~check_rate",         10.0)
@@ -103,6 +104,12 @@ class SafeMoveServer(object):
         yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
         return math.cos(yaw), math.sin(yaw)
 
+    def _is_inside_robot(self, bx, by):
+        margin = 0.10 # 10cm self-exclusion margin
+        in_x = -(self._rear_offset + margin) <= bx <= (self._front_offset + margin)
+        in_y = -(self._side_offset + margin) <= by <= (self._side_offset + margin)
+        return in_x and in_y
+
     @staticmethod
     def _in_sector(bx, by, direction):
         if direction == "forward":
@@ -130,6 +137,9 @@ class SafeMoveServer(object):
             robot_offset = self._rear_offset
 
         for bx, by, dist in points:
+            if self._is_inside_robot(bx, by):
+                continue
+            
             if self._in_sector(bx, by, direction):
                 if dist <= dynamic_threshold:
                     close_pts.append(dist)
