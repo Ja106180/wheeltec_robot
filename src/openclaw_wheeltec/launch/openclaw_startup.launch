@@ -21,7 +21,7 @@
     <param name="~base_frame" value="base_footprint" />
     <param name="~laser_frame" value="laser" />
     <param name="~obstacle_threshold" value="0.45" />
-    <param name="~min_noise_points" value="2" />
+    <param name="~min_noise_points" value="5" />
   </node>
 
   <!-- 3. Move Skill Server (Ackermann: forward/backward/turn only) -->

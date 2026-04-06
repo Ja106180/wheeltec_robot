@@ -40,13 +40,16 @@ class SafeMoveServer(object):
         self._base_frame        = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame       = rospy.get_param("~laser_frame",        "laser")
         self._safe_distance      = rospy.get_param("~safe_distance",     0.45)
-        self._front_offset       = rospy.get_param("~front_offset",      0.70)
-        self._rear_offset        = rospy.get_param("~rear_offset",       0.13)
-        self._side_offset        = rospy.get_param("~side_offset",       0.28)
+        # 优先读取 WHEELTEC 系统的全局参数，确保与导航系统对齐
+        self._front_offset       = rospy.get_param("/turn_on_wheeltec_robot/front_of_wheel", 0.70)
+        self._rear_offset        = rospy.get_param("/turn_on_wheeltec_robot/back_of_wheel",  0.13)
+        self._side_offset        = rospy.get_param("/turn_on_wheeltec_robot/wheel_track",    0.28)
+        
         self._linear_speed       = rospy.get_param("~linear_speed",      0.25)
         self._max_duration      = rospy.get_param("~max_duration",       10.0)
         self._check_rate        = rospy.get_param("~check_rate",         10.0)
-        self._min_noise_pts     = rospy.get_param("~min_noise_points",   2)
+        # 提高噪点阈值：必须连续发现 5 个点才判定为障碍物，过滤支架反光
+        self._min_noise_pts     = rospy.get_param("~min_noise_points",   5)
 
         self._projector   = lg.LaserProjection()
         self._tf_listener = tf.TransformListener()
@@ -150,12 +153,16 @@ class SafeMoveServer(object):
                 elif dist < min_dist:
                     min_dist = dist
 
-        if len(close_pts) > self._min_noise_pts:
-            return True, min(close_pts) - robot_offset
+        if len(close_pts) >= self._min_noise_pts:
+            final_dist = min(close_pts) - robot_offset
+            # 引入 10cm 的公差带：如果距离极其接近车身，视为计算误差或自身噪声，不触发报警
+            return (final_dist > 0.10), final_dist
 
         if min_dist == float("inf"):
             return False, -1.0
-        return False, min_dist - robot_offset
+        
+        final_dist = min_dist - robot_offset
+        return (final_dist > 0.10 and final_dist <= self._safe_distance), final_dist
 
     def _safe_move(self, direction, duration=None):
         resp = MoveTimedResponse()

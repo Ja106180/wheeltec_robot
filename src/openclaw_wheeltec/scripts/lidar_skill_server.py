@@ -35,12 +35,15 @@ class LidarSkillServer(object):
         # Parameters — defaults adapted for WHEELTEC
         scan_topic            = rospy.get_param("~scan_topic",         "/scan")
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
-        self._front_offset    = rospy.get_param("~front_offset",       0.70)
-        self._rear_offset     = rospy.get_param("~rear_offset",        0.13)
-        self._side_offset     = rospy.get_param("~side_offset",        0.28)
+        # 优先读取 WHEELTEC 全局参数服务器
+        self._front_offset    = rospy.get_param("/turn_on_wheeltec_robot/front_of_wheel", 0.70)
+        self._rear_offset     = rospy.get_param("/turn_on_wheeltec_robot/back_of_wheel",  0.13)
+        self._side_offset     = rospy.get_param("/turn_on_wheeltec_robot/wheel_track",    0.28)
+        
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame     = rospy.get_param("~laser_frame",        "laser")
-        self._min_pts         = rospy.get_param("~min_noise_points",   2)
+        # 噪点阈值提高到 5
+        self._min_pts         = rospy.get_param("~min_noise_points",   5)
 
         # TF tools
         self._projector   = lg.LaserProjection()
@@ -151,13 +154,16 @@ class LidarSkillServer(object):
                 elif dist < min_dist:
                     min_dist = dist
 
-        if len(threshold_pts) > min_pts:
-            min_dist = min(threshold_pts) - offset
+        if len(threshold_pts) >= min_pts:
+            res_dist = min(threshold_pts) - offset
+            # 10cm 软件容错：过滤掉极其贴近车身的虚假波动
+            return (res_dist if res_dist > 0.10 else -1.0), valid_count
         else:
             if min_dist == float("inf"):
                 min_dist = -1.0
             else:
-                min_dist = min_dist - offset
+                res_dist = min_dist - offset
+                min_dist = (res_dist if res_dist > 0.10 else -1.0)
 
         return min_dist, valid_count
 
