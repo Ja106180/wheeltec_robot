@@ -35,6 +35,9 @@ class LidarSkillServer(object):
         # Parameters — defaults adapted for WHEELTEC
         scan_topic            = rospy.get_param("~scan_topic",         "/scan")
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
+        self._front_offset    = rospy.get_param("~front_offset",       0.70)
+        self._rear_offset     = rospy.get_param("~rear_offset",        0.13)
+        self._side_offset     = rospy.get_param("~side_offset",        0.28)
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame     = rospy.get_param("~laser_frame",        "laser")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
@@ -119,19 +122,30 @@ class LidarSkillServer(object):
         valid_count     = 0
         threshold_pts   = []
 
+        if direction == "front":
+            offset = self._front_offset
+        elif direction == "back":
+            offset = self._rear_offset
+        else:
+            offset = self._side_offset
+
+        dynamic_threshold = offset + threshold_m
+
         for bx, by, dist in self._latest_points:
             if self._in_sector(bx, by, direction):
                 valid_count += 1
-                if dist <= threshold_m:
+                if dist <= dynamic_threshold:
                     threshold_pts.append(dist)
                 elif dist < min_dist:
                     min_dist = dist
 
         if len(threshold_pts) > min_pts:
-            min_dist = min(threshold_pts)
+            min_dist = min(threshold_pts) - offset
         else:
             if min_dist == float("inf"):
                 min_dist = -1.0
+            else:
+                min_dist = min_dist - offset
 
         return min_dist, valid_count
 
