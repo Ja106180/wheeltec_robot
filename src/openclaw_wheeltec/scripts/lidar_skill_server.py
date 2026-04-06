@@ -89,17 +89,17 @@ class LidarSkillServer(object):
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
                 lx, ly = p[0], p[1]
                 
-                # 参考导航堆栈的 range_min 设置：强制忽略雷达镜头 15 厘米以内的所有点。
-                # 这种点通常是安装架、外壳或排线产生的噪声，也是建图导航能保持正常的关键。
-                if (lx * lx + ly * ly) < 0.0225: # 0.15m * 0.15m
+                # 终极暴力过滤：强制忽略雷达镜头 25 厘米以内的所有点（通常为雷达底座、线缆、支架噪音）。
+                # 这个设置比导航更为激进，能彻底杀灭 5-10cm 的虚假幽灵。
+                if (lx * lx + ly * ly) < 0.0625: # 0.25m * 0.25m
                     continue
 
                 bx = cos_yaw * lx - sin_yaw * ly + tx
                 by = sin_yaw * lx + cos_yaw * ly + ty
 
-                # 过滤器 2：物理足迹排除。任何落在小车实际物理尺寸（含冗余）内的点直接忽略。
-                if -(self._rear_offset + 0.05) <= bx <= (self._front_offset + 0.05) and \
-                   -(self._side_offset + 0.05) <= by <= (self._side_offset + 0.05):
+                # 过滤器 2：物理足迹排除。冗余增大到 10cm。
+                if -(self._rear_offset + 0.10) <= bx <= (self._front_offset + 0.10) and \
+                   -(self._side_offset + 0.10) <= by <= (self._side_offset + 0.10):
                     continue
 
                 dist = math.sqrt(bx * bx + by * by)
