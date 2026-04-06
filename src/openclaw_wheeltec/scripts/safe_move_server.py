@@ -24,7 +24,7 @@ import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
 from sensor_msgs.msg import LaserScan
 from geometry_msgs.msg import Twist
-from std_srvs.srv import Trigger, TriggerResponse
+from openclaw_wheeltec.srv import MoveTimed, MoveTimedResponse
 
 
 class SafeMoveServer(object):
@@ -56,8 +56,8 @@ class SafeMoveServer(object):
         rospy.Subscriber(scan_topic, LaserScan, self._scan_cb, queue_size=1)
 
         # Only forward/backward for Ackermann steering
-        rospy.Service("~safe_move_forward",  Trigger, self._srv_forward)
-        rospy.Service("~safe_move_backward", Trigger, self._srv_backward)
+        rospy.Service("~safe_move_forward",  MoveTimed, self._srv_forward)
+        rospy.Service("~safe_move_backward", MoveTimed, self._srv_backward)
 
         rospy.loginfo(
             "SafeMoveServer ready (WHEELTEC Ackermann). speed=%.2f m/s | threshold=%.2f m | max_duration=%.1f s",
@@ -134,9 +134,10 @@ class SafeMoveServer(object):
             return False, -1.0
         return False, min_dist
 
-    def _safe_move(self, direction):
-        resp = TriggerResponse()
+    def _safe_move(self, direction, duration=None):
+        resp = MoveTimedResponse()
 
+        target_duration = duration if (duration is not None and duration > 0) else self._max_duration
         vel_sign_x, vel_sign_y = self._DIR_VEL[direction]
         move_cmd = Twist()
         move_cmd.linear.x = vel_sign_x * self._linear_speed
@@ -151,7 +152,7 @@ class SafeMoveServer(object):
         while not rospy.is_shutdown():
             elapsed = (rospy.Time.now() - t_start).to_sec()
 
-            if elapsed >= self._max_duration:
+            if elapsed >= target_duration:
                 break
 
             has_obs, dist = self._has_obstacle(direction)
@@ -178,7 +179,7 @@ class SafeMoveServer(object):
                 direction_cn[direction], obstacle_dist, elapsed
             )
         elif stopped_reason == "max_duration_reached":
-            summary = "小车已到达最大移动时间 ({:.1f} 秒)，自动停止。未发现障碍物。".format(elapsed)
+            summary = "小车已到达移动时间 ({:.1f} 秒)，自动停止。未发现障碍物。".format(elapsed)
         else:
             summary = "小车移动被中断，已停车。"
 
@@ -194,8 +195,8 @@ class SafeMoveServer(object):
         })
         return resp
 
-    def _srv_forward(self,  req): return self._safe_move("forward")
-    def _srv_backward(self, req): return self._safe_move("backward")
+    def _srv_forward(self,  req): return self._safe_move("forward", req.duration)
+    def _srv_backward(self, req): return self._safe_move("backward", req.duration)
 
 
 def main():

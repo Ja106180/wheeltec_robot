@@ -30,6 +30,7 @@ import json
 import rospy
 from std_srvs.srv import Trigger, TriggerResponse
 from geometry_msgs.msg import Twist
+from openclaw_wheeltec.srv import MoveTimed, MoveTimedResponse
 
 
 class MoveSkillServer(object):
@@ -44,10 +45,10 @@ class MoveSkillServer(object):
         self._cmd_vel_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
 
         # Register skill services (Ackermann: no strafe, no diagonal)
-        rospy.Service("~move_forward",  Trigger, self._move_forward)
-        rospy.Service("~move_backward", Trigger, self._move_backward)
-        rospy.Service("~turn_left",     Trigger, self._turn_left)
-        rospy.Service("~turn_right",    Trigger, self._turn_right)
+        rospy.Service("~move_forward",  MoveTimed, self._move_forward)
+        rospy.Service("~move_backward", MoveTimed, self._move_backward)
+        rospy.Service("~turn_left",     MoveTimed, self._turn_left)
+        rospy.Service("~turn_right",    MoveTimed, self._turn_right)
         rospy.Service("~stop",          Trigger, self._stop)
 
         rospy.loginfo(
@@ -87,7 +88,7 @@ class MoveSkillServer(object):
         self._cmd_vel_pub.publish(stop_cmd)
         return True, "Moved for {:.1f}s".format(min(elapsed, duration))
 
-    def _make_response(self, action, success, detail):
+    def _make_response_trigger(self, action, success, detail):
         resp = TriggerResponse()
         resp.success = success
         resp.message = json.dumps({
@@ -99,30 +100,46 @@ class MoveSkillServer(object):
         })
         return resp
 
+    def _make_response_timed(self, action, success, detail, duration):
+        resp = MoveTimedResponse()
+        resp.success = success
+        resp.message = json.dumps({
+            "action": action,
+            "success": success,
+            "detail": detail,
+            "speed": self._linear_speed,
+            "duration": duration,
+        })
+        return resp
+
     # ------------------------------------------------------------------
     # Service handlers
     # ------------------------------------------------------------------
     def _move_forward(self, req):
-        ok, msg = self._timed_move(linear_x=self._linear_speed)
-        return self._make_response("move_forward", ok, msg)
+        d = req.duration if req.duration > 0 else self._duration
+        ok, msg = self._timed_move(linear_x=self._linear_speed, duration=d)
+        return self._make_response_timed("move_forward", ok, msg, d)
 
     def _move_backward(self, req):
-        ok, msg = self._timed_move(linear_x=-self._linear_speed)
-        return self._make_response("move_backward", ok, msg)
+        d = req.duration if req.duration > 0 else self._duration
+        ok, msg = self._timed_move(linear_x=-self._linear_speed, duration=d)
+        return self._make_response_timed("move_backward", ok, msg, d)
 
     def _turn_left(self, req):
-        ok, msg = self._timed_move(angular_z=self._angular_speed)
-        return self._make_response("turn_left", ok, msg)
+        d = req.duration if req.duration > 0 else self._duration
+        ok, msg = self._timed_move(angular_z=self._angular_speed, duration=d)
+        return self._make_response_timed("turn_left", ok, msg, d)
 
     def _turn_right(self, req):
-        ok, msg = self._timed_move(angular_z=-self._angular_speed)
-        return self._make_response("turn_right", ok, msg)
+        d = req.duration if req.duration > 0 else self._duration
+        ok, msg = self._timed_move(angular_z=-self._angular_speed, duration=d)
+        return self._make_response_timed("turn_right", ok, msg, d)
 
     def _stop(self, req):
         """Immediately publish zero velocity."""
         stop_msg = Twist()
         self._cmd_vel_pub.publish(stop_msg)
-        return self._make_response("stop", True, "Emergency stop sent.")
+        return self._make_response_trigger("stop", True, "Emergency stop sent.")
 
 
 def main():
