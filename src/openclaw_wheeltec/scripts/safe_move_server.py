@@ -39,8 +39,10 @@ class SafeMoveServer(object):
         scan_topic              = rospy.get_param("~scan_topic",         "/scan")
         self._base_frame        = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame       = rospy.get_param("~laser_frame",        "laser")
-        self._obstacle_threshold = rospy.get_param("~obstacle_threshold", 0.45)
-        self._linear_speed      = rospy.get_param("~linear_speed",       0.25)
+        self._safe_distance      = rospy.get_param("~safe_distance",     0.45)
+        self._front_offset       = rospy.get_param("~front_offset",      0.70)
+        self._rear_offset        = rospy.get_param("~rear_offset",       0.13)
+        self._linear_speed       = rospy.get_param("~linear_speed",      0.25)
         self._max_duration      = rospy.get_param("~max_duration",       10.0)
         self._check_rate        = rospy.get_param("~check_rate",         10.0)
         self._min_noise_pts     = rospy.get_param("~min_noise_points",   2)
@@ -60,8 +62,8 @@ class SafeMoveServer(object):
         rospy.Service("~safe_move_backward", MoveTimed, self._srv_backward)
 
         rospy.loginfo(
-            "SafeMoveServer ready (WHEELTEC Ackermann). speed=%.2f m/s | threshold=%.2f m | max_duration=%.1f s",
-            self._linear_speed, self._obstacle_threshold, self._max_duration
+            "SafeMoveServer ready (WHEELTEC Ackermann). speed=%.2f m/s | front/rear_offset=%.2f/%.2f m | safe_dist=%.2f m | max_duration=%.1f s",
+            self._linear_speed, self._front_offset, self._rear_offset, self._safe_distance, self._max_duration
         )
 
     def _scan_cb(self, scan_msg):
@@ -120,19 +122,26 @@ class SafeMoveServer(object):
         close_pts = []
         min_dist  = float("inf")
 
+        if direction == "forward":
+            dynamic_threshold = self._front_offset + self._safe_distance
+            robot_offset = self._front_offset
+        else:
+            dynamic_threshold = self._rear_offset + self._safe_distance
+            robot_offset = self._rear_offset
+
         for bx, by, dist in points:
             if self._in_sector(bx, by, direction):
-                if dist <= self._obstacle_threshold:
+                if dist <= dynamic_threshold:
                     close_pts.append(dist)
                 elif dist < min_dist:
                     min_dist = dist
 
         if len(close_pts) > self._min_noise_pts:
-            return True, min(close_pts)
+            return True, min(close_pts) - robot_offset
 
         if min_dist == float("inf"):
             return False, -1.0
-        return False, min_dist
+        return False, min_dist - robot_offset
 
     def _safe_move(self, direction, duration=None):
         resp = MoveTimedResponse()
@@ -190,7 +199,7 @@ class SafeMoveServer(object):
             "stopped_reason":      stopped_reason,
             "obstacle_distance_m": obstacle_dist,
             "elapsed_time_s":      elapsed,
-            "threshold_m":         self._obstacle_threshold,
+            "threshold_m":         self._safe_distance,
             "summary":             summary,
         })
         return resp
