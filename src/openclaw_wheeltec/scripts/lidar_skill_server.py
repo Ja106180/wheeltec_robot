@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-LiDAR Skill Server for OpenClaw + WHEELTEC Integration (TF-based).
+LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
 
-Adapted for WHEELTEC robot.
+Uses ROS TF listener for automatic and robust 3D transformation.
 """
 
 from __future__ import print_function
@@ -15,19 +15,17 @@ import tf
 import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
 from sensor_msgs.msg import LaserScan, PointCloud2
-from std_msgs.msg import String
 from std_srvs.srv import Trigger, TriggerResponse
 
 
 class LidarSkillServer(object):
-    """Provides obstacle detection using TF-transformed points in base_footprint frame."""
+    """Provides obstacle detection using automatic ROS TF transformation."""
 
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
         scan_topic            = rospy.get_param("~scan_topic",         "/scan")
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
-        self._laser_frame     = rospy.get_param("~laser_frame",        "laser")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
         self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15)
 
@@ -39,7 +37,7 @@ class LidarSkillServer(object):
         self._latest_points = []
         self._scan_stamp    = None
 
-        # GLOBAL TOPIC for Debug Cloud (Cyan points in Web UI)
+        # GLOBAL TOPIC for Cyan points in Web UI
         self._debug_pub  = rospy.Publisher("/openclaw/debug_cloud", PointCloud2, queue_size=1)
 
         # Subscribe to laser scan
@@ -52,60 +50,52 @@ class LidarSkillServer(object):
         rospy.Service("~check_right",      Trigger, self._check_right)
         rospy.Service("~scan_environment", Trigger, self._scan_environment)
 
-        rospy.loginfo(
-            "LidarSkillServer ready (WHEELTEC TF mode). Listening on %s | base_frame=%s",
-            scan_topic, self._base_frame
-        )
+        rospy.loginfo("LidarSkillServer ready (TF automatic mode). Listening on %s", scan_topic)
 
-    # ------------------------------------------------------------------
-    # LaserScan callback: project + transform into base_footprint frame
-    # ------------------------------------------------------------------
     def _scan_cb(self, scan_msg):
+        """Standard high-reliability technique for ROS transformation."""
         try:
-            tf_time = rospy.Time(0)
-            src_frame = scan_msg.header.frame_id
+            # 1. Project LaserScan to a PointCloud2 in the LASER frame
+            cloud_in = self._projector.projectLaser(scan_msg)
 
-            cloud_msg = self._projector.projectLaser(scan_msg)
-
-            (trans, rot) = self._tf_listener.lookupTransform(
-                self._base_frame, src_frame, tf_time
+            # 2. Use TF to transform the WHOLE CLOUD into the BASE_FOOTPRINT frame
+            # This handles all rotations (flipped, tilted) automatically behind the scenes.
+            self._tf_listener.waitForTransform(
+                self._base_frame, cloud_in.header.frame_id, 
+                rospy.Time(0), rospy.Duration(1.0)
             )
+            cloud_out = self._tf_listener.transformPointCloud(self._base_frame, cloud_in)
 
-            # Use standard TF matrix conversion
-            mat = self._tf_listener.fromTranslationRotation(trans, rot)
-
+            # 3. Filter points for internal logic (Obstacle detection)
             points = []
-            debug_points = []
-            for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
-                lx, ly, lz = p[0], p[1], p[2]
+            debug_points = [] # Points for visualization
+            
+            for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
+                bx, by = p[0], p[1]
+                dist = math.sqrt(bx*bx + by*by)
                 
-                # Raw dist filter (ignore 0.0)
-                r_dist = math.sqrt(lx*lx + ly*ly + lz*lz)
-                if r_dist < 0.05: continue
+                # Check 0.0 glitch or noise
+                if dist < 0.05: continue
                 
-                bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
-                by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
-                dist = math.sqrt(bx * bx + by * by)
-                
-                # SELF-FILTER (Robot body)
+                # SELF-FILTER: Ignore robot body
                 if dist < self._self_filter_m: continue
 
                 points.append((bx, by, dist))
-                debug_points.append([bx, by, 0.0])
+                debug_points.append([bx, by, 0.0]) # Z=0 in base frame for visualization
 
             self._latest_points = points
             self._scan_stamp    = rospy.Time.now()
 
-            # Publish Debug Cloud (Cyan points in Web UI)
+            # 4. Publish Filtered PointCloud to Web UI
             if debug_points:
-                header = scan_msg.header
-                header.stamp    = rospy.Time.now() # Use CURRENT time to avoid extrapolation errors
+                header = cloud_out.header
+                header.stamp    = rospy.Time.now() # Ensure fresh data for the browser
                 header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)
 
-        except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException) as e:
-            rospy.logwarn_throttle(5.0, "LidarSkillServer TF error: %s", str(e))
+        except (tf.Exception, Exception) as e:
+            rospy.logwarn_throttle(5.0, "LidarSkillServer Filter Error: %s", str(e))
 
 
     @staticmethod
@@ -150,7 +140,7 @@ class LidarSkillServer(object):
         resp = TriggerResponse()
         if not self._check_scan_available():
             resp.success = False
-            resp.message = json.dumps({"error": "No lidar data."})
+            resp.message = "no_lidar_data"
             return resp
 
         min_dist, count = self._get_sector_info(direction, self._default_threshold, self._min_pts)
@@ -172,7 +162,7 @@ class LidarSkillServer(object):
         resp = TriggerResponse()
         if not self._check_scan_available():
             resp.success = False
-            resp.message = json.dumps({"error": "Unavailable"})
+            resp.message = "unavailable"
             return resp
 
         sectors = {}

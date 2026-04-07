@@ -74,8 +74,8 @@ window.onload = function () {
         material: { size: 0.12, color: 0xff3366, transparent: true, opacity: 0.8 }
     });
 
-    // 4.1 Debug Cloud (Filtered & Transformed by Python)
-    // IMPORTANT: Python script publishes PointCloud2, so we MUST use ROS3D.PointCloud2
+    // 4.1 Debug Cloud (Processed Points from Python)
+    // Using Neon Cyan (#00FFCC) to distinguish from Navigation (White/Red)
     const debugScan = new ROS3D.PointCloud2({
         ros: ros,
         tfClient: tfClient,
@@ -83,7 +83,9 @@ window.onload = function () {
         topic: '/openclaw/debug_cloud',
         material: { size: 0.15, color: 0x00ffcc, transparent: true, opacity: 0.9 }
     });
-    debugScan.visible = false; // Hidden by default
+    
+    // Explicitly hide at start
+    setTimeout(() => { debugScan.visible = false; }, 500);
 
     // Toggle button for processed points
     safeUI('btn-toggle-debug-cloud', el => {
@@ -91,7 +93,7 @@ window.onload = function () {
             debugScan.visible = !debugScan.visible;
             el.classList.toggle('btn-active', debugScan.visible);
             el.innerText = debugScan.visible ? "关闭障碍物检测点云" : "开启障碍物检测点云";
-            console.log("Debug cloud toggle clicked. Visible:", debugScan.visible);
+            console.log("Obstacle debug points toggle:", debugScan.visible);
         };
     });
 
