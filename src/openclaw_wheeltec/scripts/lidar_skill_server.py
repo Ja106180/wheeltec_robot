@@ -79,14 +79,15 @@ class LidarSkillServer(object):
                 self._base_frame, self._laser_frame, tf_time
             )
 
-            cos_yaw, sin_yaw = self._quat_to_yaw_cossin(rot)
-            tx, ty = trans[0], trans[1]
+            # Use standard TF matrix conversion to handle any orientation (flipped, tilted, etc.)
+            mat = self._tf_listener.fromTranslationRotation(trans, rot)
 
             points = []
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
-                lx, ly = p[0], p[1]
-                bx = cos_yaw * lx - sin_yaw * ly + tx
-                by = sin_yaw * lx + cos_yaw * ly + ty
+                # [lx, ly, lz] in laser frame -> [bx, by, bz] in base frame
+                lx, ly, lz = p[0], p[1], p[2]
+                bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
+                by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
                 dist = math.sqrt(bx * bx + by * by)
                 points.append((bx, by, dist))
 
@@ -96,11 +97,6 @@ class LidarSkillServer(object):
         except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException) as e:
             rospy.logwarn_throttle(5.0, "LidarSkillServer TF error: %s", str(e))
 
-    @staticmethod
-    def _quat_to_yaw_cossin(q):
-        x, y, z, w = q
-        yaw = math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
-        return math.cos(yaw), math.sin(yaw)
 
     @staticmethod
     def _in_sector(bx, by, direction):
