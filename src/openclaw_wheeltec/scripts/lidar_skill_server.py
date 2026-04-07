@@ -3,10 +3,7 @@
 """
 LiDAR Skill Server for OpenClaw + WHEELTEC Integration (TF-based).
 
-Adapted for WHEELTEC robot:
-  - Default scan topic: /scan (WHEELTEC standard)
-  - Default base frame:  base_footprint (WHEELTEC standard)
-  - Default laser frame: laser (WHEELTEC standard)
+Adapted for WHEELTEC robot.
 """
 
 from __future__ import print_function
@@ -42,8 +39,8 @@ class LidarSkillServer(object):
         self._latest_points = []
         self._scan_stamp    = None
 
-        # Debug Cloud Publisher (for Web UI comparison)
-        self._debug_pub  = rospy.Publisher("~debug_cloud", PointCloud2, queue_size=1)
+        # GLOBAL TOPIC for Debug Cloud (Cyan points in Web UI)
+        self._debug_pub  = rospy.Publisher("/openclaw/debug_cloud", PointCloud2, queue_size=1)
 
         # Subscribe to laser scan
         rospy.Subscriber(scan_topic, LaserScan, self._scan_cb, queue_size=1)
@@ -102,6 +99,7 @@ class LidarSkillServer(object):
             # Publish Debug Cloud (Cyan points in Web UI)
             if debug_points:
                 header = scan_msg.header
+                header.stamp    = rospy.Time.now() # Use CURRENT time to avoid extrapolation errors
                 header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)

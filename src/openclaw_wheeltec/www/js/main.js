@@ -75,11 +75,12 @@ window.onload = function () {
     });
 
     // 4.1 Debug Cloud (Filtered & Transformed by Python)
-    const debugScan = new ROS3D.LaserScan({
+    // IMPORTANT: Python script publishes PointCloud2, so we MUST use ROS3D.PointCloud2
+    const debugScan = new ROS3D.PointCloud2({
         ros: ros,
         tfClient: tfClient,
         rootObject: viewer.scene,
-        topic: '/lidar_skill_server/debug_cloud',
+        topic: '/openclaw/debug_cloud',
         material: { size: 0.15, color: 0x00ffcc, transparent: true, opacity: 0.9 }
     });
     debugScan.visible = false; // Hidden by default
@@ -90,7 +91,7 @@ window.onload = function () {
             debugScan.visible = !debugScan.visible;
             el.classList.toggle('btn-active', debugScan.visible);
             el.innerText = debugScan.visible ? "关闭障碍物检测点云" : "开启障碍物检测点云";
-            console.log("Debug cloud toggled:", debugScan.visible);
+            console.log("Debug cloud toggle clicked. Visible:", debugScan.visible);
         };
     });
 
