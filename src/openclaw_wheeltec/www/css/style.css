@@ -68,6 +68,7 @@ body, html {
     opacity: 0.8;
 }
 
+/* Fix number field text color */
 input[type="number"] {
     width: 65px;
     background: rgba(0,0,0,0.3);
@@ -234,79 +235,3 @@ input[type="number"]:focus { border-color: var(--accent-color); outline: none; }
     border-radius: 4px;
     font-size: 0.85rem;
 }
-
-/* Obstacle Radar Panel */
-.radar-container {
-    position: relative;
-    width: 140px;
-    height: 140px;
-    margin: 10px auto;
-    background: rgba(0,0,0,0.2);
-    border-radius: 50%;
-    border: 1px solid var(--border-color);
-}
-.radar-sector {
-    position: absolute;
-    width: 45px;
-    height: 45px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 8px;
-    font-size: 0.75rem;
-    font-weight: bold;
-    background: rgba(255,255,255,0.05);
-    border: 1px solid rgba(255,255,255,0.1);
-    transition: all 0.3s ease;
-}
-.radar-sector span { opacity: 0.4; pointer-events: none; }
-.radar-sector.front { top: 5px;  left: 47px; }
-.radar-sector.back  { bottom: 5px; left: 47px; }
-.radar-sector.left  { top: 47px; left: 5px;  }
-.radar-sector.right { top: 47px; right: 5px; }
-
-.radar-sector.active {
-    background: rgba(255, 51, 102, 0.45) !important;
-    border-color: var(--danger-color) !important;
-    box-shadow: 0 0 15px rgba(255, 51, 102, 0.6);
-}
-.radar-sector.active span { opacity: 1; color: #fff; }
-
-.radar-center {
-    position: absolute;
-    top: 61px;
-    left: 61px;
-    width: 18px;
-    height: 18px;
-    background: var(--accent-color);
-    border-radius: 3px;
-    box-shadow: 0 0 10px var(--accent-color);
-}
-
-/* Mini Switch */
-.switch-mini {
-    position: relative;
-    display: inline-block;
-    width: 32px;
-    height: 18px;
-}
-.switch-mini input { opacity: 0; width: 0; height: 0; }
-.switch-mini .slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0; left: 0; right: 0; bottom: 0;
-    background-color: #333;
-    transition: .4s;
-    border-radius: 18px;
-}
-.switch-mini .slider:before {
-    position: absolute;
-    content: "";
-    height: 12px; width: 12px;
-    left: 3px; bottom: 3px;
-    background-color: white;
-    transition: .4s;
-    border-radius: 50%;
-}
-.switch-mini input:checked + .slider { background-color: var(--accent-color); }
-.switch-mini input:checked + .slider:before { transform: translateX(14px); }

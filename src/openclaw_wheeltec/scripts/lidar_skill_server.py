@@ -7,13 +7,6 @@ Adapted for WHEELTEC robot:
   - Default scan topic: /scan (WHEELTEC standard)
   - Default base frame:  base_footprint (WHEELTEC standard)
   - Default laser frame: laser (WHEELTEC standard)
-
-Services (all std_srvs/Trigger, response message is JSON):
-  ~check_front       - Is there an obstacle ahead?
-  ~check_left        - Is there an obstacle to the left?
-  ~check_back        - Is there an obstacle behind?
-  ~check_right       - Is there an obstacle to the right?
-  ~scan_environment  - Full 4-direction scan summary
 """
 
 from __future__ import print_function
@@ -39,7 +32,7 @@ class LidarSkillServer(object):
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame     = rospy.get_param("~laser_frame",        "laser")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
-        self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15) # Filter out points within robot (chassis/pillars)
+        self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15)
 
         # TF tools
         self._projector   = lg.LaserProjection()
@@ -49,9 +42,8 @@ class LidarSkillServer(object):
         self._latest_points = []
         self._scan_stamp    = None
 
-        # Publishers for Web UI Diagnostics
+        # Debug Cloud Publisher (for Web UI comparison)
         self._debug_pub  = rospy.Publisher("~debug_cloud", PointCloud2, queue_size=1)
-        self._status_pub = rospy.Publisher("~status",      String,      queue_size=1)
 
         # Subscribe to laser scan
         rospy.Subscriber(scan_topic, LaserScan, self._scan_cb, queue_size=1)
@@ -64,8 +56,8 @@ class LidarSkillServer(object):
         rospy.Service("~scan_environment", Trigger, self._scan_environment)
 
         rospy.loginfo(
-            "LidarSkillServer ready (WHEELTEC TF mode). Listening on %s | base_frame=%s | laser_frame=%s",
-            scan_topic, self._base_frame, self._laser_frame
+            "LidarSkillServer ready (WHEELTEC TF mode). Listening on %s | base_frame=%s",
+            scan_topic, self._base_frame
         )
 
     # ------------------------------------------------------------------
@@ -74,7 +66,6 @@ class LidarSkillServer(object):
     def _scan_cb(self, scan_msg):
         try:
             tf_time = rospy.Time(0)
-            # Get the Dynamic Source Frame directly from the message header
             src_frame = scan_msg.header.frame_id
 
             cloud_msg = self._projector.projectLaser(scan_msg)
@@ -83,17 +74,15 @@ class LidarSkillServer(object):
                 self._base_frame, src_frame, tf_time
             )
 
-            # Use standard TF matrix conversion to handle any orientation (flipped, tilted, etc.)
+            # Use standard TF matrix conversion
             mat = self._tf_listener.fromTranslationRotation(trans, rot)
 
             points = []
             debug_points = []
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
-                # [lx, ly, lz] in laser frame -> [bx, by, bz] in base frame
                 lx, ly, lz = p[0], p[1], p[2]
                 
-                # Filter out pure 0.0 distance points (driver artifacts / no return)
-                # Raw distance in laser frame:
+                # Raw dist filter (ignore 0.0)
                 r_dist = math.sqrt(lx*lx + ly*ly + lz*lz)
                 if r_dist < 0.05: continue
                 
@@ -101,38 +90,24 @@ class LidarSkillServer(object):
                 by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
                 dist = math.sqrt(bx * bx + by * by)
                 
-                # SELF-FILTER: Ignore points that are physically inside the robot's footprint
+                # SELF-FILTER (Robot body)
                 if dist < self._self_filter_m: continue
 
                 points.append((bx, by, dist))
-                debug_points.append([bx, by, 0.0]) # Z=0 in base frame for easier viz
+                debug_points.append([bx, by, 0.0])
 
             self._latest_points = points
             self._scan_stamp    = rospy.Time.now()
 
-            # Publish Debug Cloud for Web UI (in base_footprint frame)
+            # Publish Debug Cloud (Cyan points in Web UI)
             if debug_points:
                 header = scan_msg.header
-                header.frame_id = self._base_frame # Crucial: Points are now in base frame
+                header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)
 
-            # Publish Status JSON for Web UI (Periodic update)
-            self._broadcast_status()
-
         except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException) as e:
             rospy.logwarn_throttle(5.0, "LidarSkillServer TF error: %s", str(e))
-
-    def _broadcast_status(self):
-        """Publish real-time sector status for the Web Dashboard."""
-        status = {}
-        for d in ["front", "left", "back", "right"]:
-            min_dist, count = self._get_sector_info(d, self._default_threshold, self._min_pts)
-            status[d] = {
-                "has_obstacle": (0 < min_dist <= self._default_threshold),
-                "dist": round(min_dist, 3) if min_dist > 0 else -1
-            }
-        self._status_pub.publish(json.dumps(status))
 
 
     @staticmethod
@@ -177,22 +152,16 @@ class LidarSkillServer(object):
         resp = TriggerResponse()
         if not self._check_scan_available():
             resp.success = False
-            resp.message = json.dumps(
-                {"error": "No lidar data or TF not ready. Is the LiDAR running?"}
-            )
+            resp.message = json.dumps({"error": "No lidar data."})
             return resp
 
-        min_dist, count = self._get_sector_info(
-            direction, self._default_threshold, self._min_pts
-        )
-        has_obstacle = (0 < min_dist <= self._default_threshold)
+        min_dist, count = self._get_sector_info(direction, self._default_threshold, self._min_pts)
+        has_obs = (0 < min_dist <= self._default_threshold)
         resp.success = True
         resp.message = json.dumps({
-            "direction":      direction,
+            "direction": direction,
             "min_distance_m": round(min_dist, 3) if min_dist > 0 else None,
-            "has_obstacle":   has_obstacle,
-            "threshold_m":    self._default_threshold,
-            "valid_points":   count,
+            "has_obstacle": has_obs
         })
         return resp
 
@@ -205,38 +174,18 @@ class LidarSkillServer(object):
         resp = TriggerResponse()
         if not self._check_scan_available():
             resp.success = False
-            resp.message = json.dumps(
-                {"error": "No lidar data or TF not ready."}
-            )
+            resp.message = json.dumps({"error": "Unavailable"})
             return resp
 
-        direction_cn = {"front": "前方", "left": "左侧", "back": "后方", "right": "右侧"}
         sectors = {}
-        parts   = []
-
         for d in ["front", "left", "back", "right"]:
-            min_dist, count = self._get_sector_info(
-                d, self._default_threshold, self._min_pts
-            )
-            has_obs = (0 < min_dist <= self._default_threshold)
+            min_dist, count = self._get_sector_info(d, self._default_threshold, self._min_pts)
             sectors[d] = {
                 "min_distance_m": round(min_dist, 3) if min_dist > 0 else None,
-                "has_obstacle":   has_obs,
-                "valid_points":   count,
+                "has_obstacle": (0 < min_dist <= self._default_threshold)
             }
-            dist = sectors[d]["min_distance_m"]
-            if dist is None or dist < 0:
-                parts.append("{}: 无数据".format(direction_cn[d]))
-            else:
-                tag = " [有障碍物!]" if has_obs else ""
-                parts.append("{}: {:.2f}m{}".format(direction_cn[d], dist, tag))
-
         resp.success = True
-        resp.message = json.dumps({
-            "sectors":     sectors,
-            "threshold_m": self._default_threshold,
-            "summary":     ", ".join(parts),
-        })
+        resp.message = json.dumps({"sectors": sectors, "summary": "Scan complete."})
         return resp
 
 

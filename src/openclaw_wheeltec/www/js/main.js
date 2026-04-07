@@ -84,44 +84,14 @@ window.onload = function () {
     });
     debugScan.visible = false; // Hidden by default
 
-    const checkDebug = document.getElementById('check-show-debug-cloud');
-    if (checkDebug) {
-        checkDebug.onchange = () => {
-            debugScan.visible = checkDebug.checked;
-            console.log("Debug cloud visibility:", debugScan.visible);
+    // Toggle button for processed points
+    safeUI('btn-toggle-debug-cloud', el => {
+        el.onclick = () => {
+            debugScan.visible = !debugScan.visible;
+            el.classList.toggle('btn-active', debugScan.visible);
+            el.innerText = debugScan.visible ? "关闭障碍物检测点云" : "开启障碍物检测点云";
+            console.log("Debug cloud toggled:", debugScan.visible);
         };
-    }
-
-    // 4.2 Obstacle Status Subscription
-    const obsStatusSub = new ROSLIB.Topic({
-        ros: ros,
-        name: '/lidar_skill_server/status',
-        messageType: 'std_msgs/String'
-    });
-
-    obsStatusSub.subscribe((msg) => {
-        try {
-            const data = JSON.parse(msg.data);
-            const directions = ['front', 'back', 'left', 'right'];
-            let summary = [];
-            
-            directions.forEach(d => {
-                const el = document.getElementById('radar-' + d);
-                if (el) {
-                    if (data[d] && data[d].has_obstacle) {
-                        el.classList.add('active');
-                        summary.push(`${d.toUpperCase()}: ${data[d].dist}m`);
-                    } else {
-                        el.classList.remove('active');
-                    }
-                }
-            });
-            
-            safeUI('radar-status-text', el => {
-                el.innerText = summary.length > 0 ? "检测到障碍物: " + summary.join(", ") : "周围空旷，安全";
-                el.style.color = summary.length > 0 ? "#ff3366" : "#00ffcc";
-            });
-        } catch (e) { console.error("Parse status error:", e); }
     });
 
     // Robot & Trajectory (WHEELTEC Ackermann dimensions: 0.83m x 0.56m)
