@@ -66,12 +66,62 @@ window.onload = function () {
     });
 
     // WHEELTEC scan topic is /scan
-    new ROS3D.LaserScan({
+    const rawScan = new ROS3D.LaserScan({
         ros: ros,
         tfClient: tfClient,
         rootObject: viewer.scene,
         topic: '/scan',
         material: { size: 0.12, color: 0xff3366, transparent: true, opacity: 0.8 }
+    });
+
+    // 4.1 Debug Cloud (Filtered & Transformed by Python)
+    const debugScan = new ROS3D.LaserScan({
+        ros: ros,
+        tfClient: tfClient,
+        rootObject: viewer.scene,
+        topic: '/lidar_skill_server/debug_cloud',
+        material: { size: 0.15, color: 0x00ffcc, transparent: true, opacity: 0.9 }
+    });
+    debugScan.visible = false; // Hidden by default
+
+    const checkDebug = document.getElementById('check-show-debug-cloud');
+    if (checkDebug) {
+        checkDebug.onchange = () => {
+            debugScan.visible = checkDebug.checked;
+            console.log("Debug cloud visibility:", debugScan.visible);
+        };
+    }
+
+    // 4.2 Obstacle Status Subscription
+    const obsStatusSub = new ROSLIB.Topic({
+        ros: ros,
+        name: '/lidar_skill_server/status',
+        messageType: 'std_msgs/String'
+    });
+
+    obsStatusSub.subscribe((msg) => {
+        try {
+            const data = JSON.parse(msg.data);
+            const directions = ['front', 'back', 'left', 'right'];
+            let summary = [];
+            
+            directions.forEach(d => {
+                const el = document.getElementById('radar-' + d);
+                if (el) {
+                    if (data[d] && data[d].has_obstacle) {
+                        el.classList.add('active');
+                        summary.push(`${d.toUpperCase()}: ${data[d].dist}m`);
+                    } else {
+                        el.classList.remove('active');
+                    }
+                }
+            });
+            
+            safeUI('radar-status-text', el => {
+                el.innerText = summary.length > 0 ? "检测到障碍物: " + summary.join(", ") : "周围空旷，安全";
+                el.style.color = summary.length > 0 ? "#ff3366" : "#00ffcc";
+            });
+        } catch (e) { console.error("Parse status error:", e); }
     });
 
     // Robot & Trajectory (WHEELTEC Ackermann dimensions: 0.83m x 0.56m)

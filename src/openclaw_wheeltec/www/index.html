@@ -87,6 +87,24 @@
                 </div>
             </div>
 
+            <div class="panel obstacle-panel">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                    <h3 style="margin: 0;">避障监控 (诊断)</h3>
+                    <label class="switch-mini">
+                        <input type="checkbox" id="check-show-debug-cloud">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+                <div class="radar-container">
+                    <div id="radar-front" class="radar-sector front"><span>前</span></div>
+                    <div id="radar-left"  class="radar-sector left"><span>左</span></div>
+                    <div id="radar-right" class="radar-sector right"><span>右</span></div>
+                    <div id="radar-back"  class="radar-sector back"><span>后</span></div>
+                    <div class="radar-center"></div>
+                </div>
+                <div id="radar-status-text" style="font-size: 0.75rem; text-align: center; margin-top: 10px; opacity: 0.8;">等待数据...</div>
+            </div>
+
             <div class="panel speed-panel">
                 <h3>速度选择 (m/s)</h3>
                 <div class="speed-row">

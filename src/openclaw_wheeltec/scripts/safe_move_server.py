@@ -44,6 +44,7 @@ class SafeMoveServer(object):
         self._max_duration      = rospy.get_param("~max_duration",       10.0)
         self._check_rate        = rospy.get_param("~check_rate",         10.0)
         self._min_noise_pts     = rospy.get_param("~min_noise_points",   2)
+        self._self_filter_m     = rospy.get_param("~self_filter_radius", 0.15)
 
         self._projector   = lg.LaserProjection()
         self._tf_listener = tf.TransformListener()
@@ -67,15 +68,12 @@ class SafeMoveServer(object):
     def _scan_cb(self, scan_msg):
         try:
             tf_time = rospy.Time(0)
-            self._tf_listener.waitForTransform(
-                self._base_frame, self._laser_frame,
-                tf_time, rospy.Duration(1.0)
-            )
+            src_frame = scan_msg.header.frame_id
 
             cloud_msg = self._projector.projectLaser(scan_msg)
 
             (trans, rot) = self._tf_listener.lookupTransform(
-                self._base_frame, self._laser_frame, tf_time
+                self._base_frame, src_frame, tf_time
             )
 
             # Use standard TF matrix conversion to handle any orientation (flipped, tilted, etc.)
@@ -85,9 +83,18 @@ class SafeMoveServer(object):
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
                 # [lx, ly, lz] in laser frame -> [bx, by, bz] in base frame
                 lx, ly, lz = p[0], p[1], p[2]
+                
+                # Filter out pure 0.0 distance points (driver artifacts / no return)
+                r_dist = math.sqrt(lx*lx + ly*ly + lz*lz)
+                if r_dist < 0.05: continue
+                
                 bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
                 by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
                 dist = math.sqrt(bx * bx + by * by)
+                
+                # SELF-FILTER: Ignore points that are physically inside the robot's footprint
+                if dist < self._self_filter_m: continue
+
                 points.append((bx, by, dist))
 
             with self._lock:

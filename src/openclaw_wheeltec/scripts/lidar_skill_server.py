@@ -24,7 +24,8 @@ import rospy
 import tf
 import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, PointCloud2
+from std_msgs.msg import String
 from std_srvs.srv import Trigger, TriggerResponse
 
 
@@ -38,6 +39,7 @@ class LidarSkillServer(object):
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._laser_frame     = rospy.get_param("~laser_frame",        "laser")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
+        self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15) # Filter out points within robot (chassis/pillars)
 
         # TF tools
         self._projector   = lg.LaserProjection()
@@ -46,6 +48,10 @@ class LidarSkillServer(object):
         # Latest transformed points: list of (bx, by, dist)
         self._latest_points = []
         self._scan_stamp    = None
+
+        # Publishers for Web UI Diagnostics
+        self._debug_pub  = rospy.Publisher("~debug_cloud", PointCloud2, queue_size=1)
+        self._status_pub = rospy.Publisher("~status",      String,      queue_size=1)
 
         # Subscribe to laser scan
         rospy.Subscriber(scan_topic, LaserScan, self._scan_cb, queue_size=1)
@@ -68,34 +74,65 @@ class LidarSkillServer(object):
     def _scan_cb(self, scan_msg):
         try:
             tf_time = rospy.Time(0)
-            self._tf_listener.waitForTransform(
-                self._base_frame, self._laser_frame,
-                tf_time, rospy.Duration(1.0)
-            )
+            # Get the Dynamic Source Frame directly from the message header
+            src_frame = scan_msg.header.frame_id
 
             cloud_msg = self._projector.projectLaser(scan_msg)
 
             (trans, rot) = self._tf_listener.lookupTransform(
-                self._base_frame, self._laser_frame, tf_time
+                self._base_frame, src_frame, tf_time
             )
 
             # Use standard TF matrix conversion to handle any orientation (flipped, tilted, etc.)
             mat = self._tf_listener.fromTranslationRotation(trans, rot)
 
             points = []
+            debug_points = []
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
                 # [lx, ly, lz] in laser frame -> [bx, by, bz] in base frame
                 lx, ly, lz = p[0], p[1], p[2]
+                
+                # Filter out pure 0.0 distance points (driver artifacts / no return)
+                # Raw distance in laser frame:
+                r_dist = math.sqrt(lx*lx + ly*ly + lz*lz)
+                if r_dist < 0.05: continue
+                
                 bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
                 by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
                 dist = math.sqrt(bx * bx + by * by)
+                
+                # SELF-FILTER: Ignore points that are physically inside the robot's footprint
+                if dist < self._self_filter_m: continue
+
                 points.append((bx, by, dist))
+                debug_points.append([bx, by, 0.0]) # Z=0 in base frame for easier viz
 
             self._latest_points = points
             self._scan_stamp    = rospy.Time.now()
 
+            # Publish Debug Cloud for Web UI (in base_footprint frame)
+            if debug_points:
+                header = scan_msg.header
+                header.frame_id = self._base_frame # Crucial: Points are now in base frame
+                d_cloud = pc2.create_cloud_xyz32(header, debug_points)
+                self._debug_pub.publish(d_cloud)
+
+            # Publish Status JSON for Web UI (Periodic update)
+            self._broadcast_status()
+
         except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException) as e:
             rospy.logwarn_throttle(5.0, "LidarSkillServer TF error: %s", str(e))
+
+    def _broadcast_status(self):
+        """Publish real-time sector status for the Web Dashboard."""
+        status = {}
+        for d in ["front", "left", "back", "right"]:
+            min_dist, count = self._get_sector_info(d, self._default_threshold, self._min_pts)
+            status[d] = {
+                "has_obstacle": (0 < min_dist <= self._default_threshold),
+                "dist": round(min_dist, 3) if min_dist > 0 else -1
+            }
+        self._status_pub.publish(json.dumps(status))
 
 
     @staticmethod
