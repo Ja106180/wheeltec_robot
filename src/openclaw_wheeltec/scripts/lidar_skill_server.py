@@ -3,7 +3,7 @@
 """
 LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
 
-Uses ROS TF listener for automatic and robust 3D transformation.
+Uses tf2_ros and tf2_sensor_msgs for robust PointCloud2 transformation.
 """
 
 from __future__ import print_function
@@ -11,7 +11,8 @@ from __future__ import print_function
 import json
 import math
 import rospy
-import tf
+import tf2_ros
+import tf2_sensor_msgs
 import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
 from sensor_msgs.msg import LaserScan, PointCloud2
@@ -19,7 +20,7 @@ from std_srvs.srv import Trigger, TriggerResponse
 
 
 class LidarSkillServer(object):
-    """Provides obstacle detection using automatic ROS TF transformation."""
+    """Provides obstacle detection using official tf2 PointCloud2 transformation."""
 
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
@@ -29,15 +30,17 @@ class LidarSkillServer(object):
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
         self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15)
 
-        # TF tools
-        self._projector   = lg.LaserProjection()
-        self._tf_listener = tf.TransformListener()
+        # TF2 Setup
+        self._tf_buffer = tf2_ros.Buffer()
+        self._tf_listener = tf2_ros.TransformListener(self._tf_buffer)
+        
+        self._projector = lg.LaserProjection()
 
         # Latest transformed points: list of (bx, by, dist)
         self._latest_points = []
         self._scan_stamp    = None
 
-        # GLOBAL TOPIC for Cyan points in Web UI
+        # GLOBAL TOPIC for Cyan/Green points in Web UI
         self._debug_pub  = rospy.Publisher("/openclaw/debug_cloud", PointCloud2, queue_size=1)
 
         # Subscribe to laser scan
@@ -50,25 +53,29 @@ class LidarSkillServer(object):
         rospy.Service("~check_right",      Trigger, self._check_right)
         rospy.Service("~scan_environment", Trigger, self._scan_environment)
 
-        rospy.loginfo("LidarSkillServer ready (TF automatic mode). Listening on %s", scan_topic)
+        rospy.loginfo("LidarSkillServer ready (TF2 Mode). Listening on %s", scan_topic)
 
     def _scan_cb(self, scan_msg):
-        """Standard high-reliability technique for ROS transformation."""
+        """High-reliability PointCloud2 transformation using tf2_sensor_msgs."""
         try:
-            # 1. Project LaserScan to a PointCloud2 in the LASER frame
+            # 1. Project LaserScan to PointCloud2 (in source frame)
             cloud_in = self._projector.projectLaser(scan_msg)
 
-            # 2. Use TF to transform the WHOLE CLOUD into the BASE_FOOTPRINT frame
-            # This handles all rotations (flipped, tilted) automatically behind the scenes.
-            self._tf_listener.waitForTransform(
-                self._base_frame, cloud_in.header.frame_id, 
-                rospy.Time(0), rospy.Duration(1.0)
+            # 2. Lookup Transform and Transform Cloud
+            # Using tf2 is the standard way to transform PointCloud2 correctly.
+            trans = self._tf_buffer.lookup_transform(
+                self._base_frame, 
+                cloud_in.header.frame_id, 
+                rospy.Time(0), 
+                rospy.Duration(1.0)
             )
-            cloud_out = self._tf_listener.transformPointCloud(self._base_frame, cloud_in)
+            
+            # transform the whole cloud efficiently
+            cloud_out = tf2_sensor_msgs.do_transform_cloud(cloud_in, trans)
 
-            # 3. Filter points for internal logic (Obstacle detection)
+            # 3. Filter points for internal logic
             points = []
-            debug_points = [] # Points for visualization
+            debug_points = []
             
             for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
                 bx, by = p[0], p[1]
@@ -81,7 +88,7 @@ class LidarSkillServer(object):
                 if dist < self._self_filter_m: continue
 
                 points.append((bx, by, dist))
-                debug_points.append([bx, by, 0.0]) # Z=0 in base frame for visualization
+                debug_points.append([bx, by, 0.0])
 
             self._latest_points = points
             self._scan_stamp    = rospy.Time.now()
@@ -89,13 +96,15 @@ class LidarSkillServer(object):
             # 4. Publish Filtered PointCloud to Web UI
             if debug_points:
                 header = cloud_out.header
-                header.stamp    = rospy.Time.now() # Ensure fresh data for the browser
+                header.stamp    = rospy.Time.now()
                 header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)
 
-        except (tf.Exception, Exception) as e:
-            rospy.logwarn_throttle(5.0, "LidarSkillServer Filter Error: %s", str(e))
+        except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException) as e:
+            rospy.logwarn_throttle(5.0, "LidarSkillServer TF2 Lookup Error: %s", str(e))
+        except Exception as e:
+            rospy.logwarn_throttle(5.0, "LidarSkillServer Unexpected Error: %s", str(e))
 
 
     @staticmethod
