@@ -62,7 +62,6 @@ class LidarSkillServer(object):
             cloud_in = self._projector.projectLaser(scan_msg)
 
             # 2. Lookup Transform and Transform Cloud
-            # Using tf2 is the standard way to transform PointCloud2 correctly.
             trans = self._tf_buffer.lookup_transform(
                 self._base_frame, 
                 cloud_in.header.frame_id, 
@@ -70,6 +69,10 @@ class LidarSkillServer(object):
                 rospy.Duration(1.0)
             )
             
+            # Lidar position in base_frame
+            lx_base = trans.transform.translation.x
+            ly_base = trans.transform.translation.y
+
             # transform the whole cloud efficiently
             cloud_out = tf2_sensor_msgs.do_transform_cloud(cloud_in, trans)
 
@@ -79,15 +82,21 @@ class LidarSkillServer(object):
             
             for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
                 bx, by = p[0], p[1]
-                dist = math.sqrt(bx*bx + by*by)
+                
+                # DISTANCE RELATIVE TO LIDAR (for thresholding)
+                # This ensures obstacle detection works regardless of robot size/lidar offset.
+                dx = bx - lx_base
+                dy = by - ly_base
+                dist_l = math.sqrt(dx*dx + dy*dy)
                 
                 # Check 0.0 glitch or noise
-                if dist < 0.05: continue
+                if dist_l < 0.05: continue
                 
-                # SELF-FILTER: Ignore robot body
-                if dist < self._self_filter_m: continue
+                # SELF-FILTER: Ignore robot body near lidar
+                if dist_l < self._self_filter_m: continue
 
-                points.append((bx, by, dist))
+                # We store (bx, by) for sector logic, and dist_l for thresholding
+                points.append((bx, by, dist_l))
                 debug_points.append([bx, by, 0.0])
 
             self._latest_points = points

@@ -78,6 +78,10 @@ class SafeMoveServer(object):
 
             # Use standard TF matrix conversion to handle any orientation (flipped, tilted, etc.)
             mat = self._tf_listener.fromTranslationRotation(trans, rot)
+            
+            # Lidar position in base_frame
+            lx_base = trans[0]
+            ly_base = trans[1]
 
             points = []
             for p in pc2.read_points(cloud_msg, field_names=("x", "y", "z"), skip_nans=True):
@@ -90,12 +94,16 @@ class SafeMoveServer(object):
                 
                 bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
                 by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
-                dist = math.sqrt(bx * bx + by * by)
+                
+                # DISTANCE RELATIVE TO LIDAR (for thresholding)
+                dx = bx - lx_base
+                dy = by - ly_base
+                dist_l = math.sqrt(dx*dx + dy*dy)
                 
                 # SELF-FILTER: Ignore points that are physically inside the robot's footprint
-                if dist < self._self_filter_m: continue
+                if dist_l < self._self_filter_m: continue
 
-                points.append((bx, by, dist))
+                points.append((bx, by, dist_l))
 
             with self._lock:
                 self._latest_points = points
