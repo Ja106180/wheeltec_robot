@@ -112,7 +112,7 @@ private:
         try {
             geometry_msgs::TransformStamped trans = tf_buffer_.lookupTransform(
                 base_frame_, msg->header.frame_id, ros::Time(0), ros::Duration(0.1));
-            tf2::do_transform_cloud(cloud_laser, cloud_base, trans);
+            tf2::doTransform(cloud_laser, cloud_base, trans);
         } catch (tf2::TransformException &ex) {
             ROS_WARN_THROTTLE(5, "Scan TF error: %s", ex.what());
             return;
