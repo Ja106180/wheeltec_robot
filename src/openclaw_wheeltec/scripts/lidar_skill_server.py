@@ -4,6 +4,7 @@
 LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
 
 Uses tf2_ros and tf2_sensor_msgs for robust PointCloud2 transformation.
+Matches ROS Navigation logic (Footprint filtering + persistence).
 """
 
 from __future__ import print_function
@@ -28,7 +29,23 @@ class LidarSkillServer(object):
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
-        self._self_filter_m   = rospy.get_param("~self_filter_radius", 0.15)
+        
+        # Persistence (Memory): how long to keep points (in seconds)
+        # Mimics Navigation's observation_persistence
+        self._persistence     = rospy.get_param("~observation_persistence", 0.5)
+        
+        # FOOTPRINT Logic: Try to get from param server, otherwise use a safe default
+        # Matches costmap_2d's footprint-based self-filtering
+        self._footprint = rospy.get_param("move_base/local_costmap/footprint", None)
+        if not self._footprint:
+            # Fallback for top_akm_bs if param not set
+            self._footprint = [[-0.13, -0.28], [-0.13, 0.28], [0.7, 0.28], [0.7, -0.28]]
+            rospy.loginfo("LidarSkillServer: move_base footprint not found, using default for top_akm_bs.")
+        else:
+            rospy.loginfo("LidarSkillServer: Footprint loaded from param server.")
+
+        # PC Memory: List of (bx, by, dist, timestamp)
+        self._point_memory = []
 
         # TF2 Setup
         self._tf_buffer = tf2_ros.Buffer()
@@ -53,10 +70,10 @@ class LidarSkillServer(object):
         rospy.Service("~check_right",      Trigger, self._check_right)
         rospy.Service("~scan_environment", Trigger, self._scan_environment)
 
-        rospy.loginfo("LidarSkillServer ready (TF2 Mode). Listening on %s", scan_topic)
+        rospy.loginfo("LidarSkillServer ready (Navigation-Grade Mode). Listening on %s", scan_topic)
 
     def _scan_cb(self, scan_msg):
-        """High-reliability PointCloud2 transformation using tf2_sensor_msgs."""
+        """High-reliability PointCloud2 transformation and footprint filtering."""
         try:
             # 1. Project LaserScan to PointCloud2 (in source frame)
             cloud_in = self._projector.projectLaser(scan_msg)
@@ -69,43 +86,50 @@ class LidarSkillServer(object):
                 rospy.Duration(1.0)
             )
             
-            # Lidar position in base_frame
-            lx_base = trans.transform.translation.x
-            ly_base = trans.transform.translation.y
-
-            # transform the whole cloud efficiently
+            # transform the whole cloud efficiently to robot base frame
             cloud_out = tf2_sensor_msgs.do_transform_cloud(cloud_in, trans)
 
-            # 3. Filter points for internal logic
+            # 3. Filter points using Footprint Polygon
             points = []
             debug_points = []
             
             for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
                 bx, by = p[0], p[1]
+                dist = math.sqrt(bx*bx + by*by)
                 
-                # DISTANCE RELATIVE TO LIDAR (for thresholding)
-                # This ensures obstacle detection works regardless of robot size/lidar offset.
-                dx = bx - lx_base
-                dy = by - ly_base
-                dist_l = math.sqrt(dx*dx + dy*dy)
+                # Hardware noise filter
+                if dist < 0.05: continue
                 
-                # Check 0.0 glitch or noise
-                if dist_l < 0.05: continue
-                
-                # SELF-FILTER: Ignore robot body near lidar
-                if dist_l < self._self_filter_m: continue
+                # FOOTPRINT FILTER: Ignore robot body using polygon check
+                if self._is_inside_footprint(bx, by):
+                    continue
 
-                # We store (bx, by) for sector logic, and dist_l for thresholding
-                points.append((bx, by, dist_l))
+                points.append((bx, by, dist))
                 debug_points.append([bx, by, 0.0])
 
-            self._latest_points = points
-            self._scan_stamp    = rospy.Time.now()
+            # 4. Obstacle Memory (Persistence Logic)
+            now = rospy.Time.now()
+            new_memory = []
+            
+            # Keep existing points that haven't aged out
+            for p in self._point_memory:
+                if (now - p[3]).to_sec() < self._persistence:
+                    new_memory.append(p)
+            
+            # Add new points
+            for pt in points:
+                new_memory.append((pt[0], pt[1], pt[2], now))
+            
+            self._point_memory = new_memory
+            self._scan_stamp    = now
 
-            # 4. Publish Filtered PointCloud to Web UI
+            # Sync processed list for sector logic
+            self._latest_points = [(p[0], p[1], p[2]) for p in self._point_memory]
+
+            # 5. Publish Filtered PointCloud to Web UI
             if debug_points:
                 header = cloud_out.header
-                header.stamp    = rospy.Time.now()
+                header.stamp    = now
                 header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)
@@ -116,19 +140,42 @@ class LidarSkillServer(object):
             rospy.logwarn_throttle(5.0, "LidarSkillServer Unexpected Error: %s", str(e))
 
 
+    def _is_inside_footprint(self, x, y):
+        """Robust Point-in-Polygon logic for robot self-filtering (Navigation Standard)."""
+        n = len(self._footprint)
+        inside = False
+        p1x, p1y = self._footprint[0]
+        for i in range(n + 1):
+            p2x, p2y = self._footprint[i % n]
+            if y > min(p1y, p2y):
+                if y <= max(p1y, p2y):
+                    if x <= max(p1x, p2x):
+                        if p1y != p2y:
+                            xints = (y - p1y) * (p2x - p1x) / (p2y - p1y) + p1x
+                        if p1x == p2x or x <= xints:
+                            inside = not inside
+            p1x, p1y = p2x, p2y
+        return inside
+
     @staticmethod
     def _in_sector(bx, by, direction):
+        """
+        Determines if a point is in a specific sector relative to robot.
+        Uses atan2 for standard robot geometry (matching navigation planners).
+        """
+        angle = math.atan2(by, bx)
         if direction == "front":
-            return bx > 0 and abs(by) < bx
+            return abs(angle) < (math.pi / 4.0) # -45 to +45 deg
         elif direction == "back":
-            return bx < 0 and abs(by) < abs(bx)
+            return abs(angle) > (3.0 * math.pi / 4.0) # > 135 or < -135 deg
         elif direction == "left":
-            return by > 0 and abs(bx) < by
+            return (math.pi / 4.0) <= angle <= (3.0 * math.pi / 4.0) # 45 to 135 deg
         elif direction == "right":
-            return by < 0 and abs(bx) < abs(by)
+            return (-3.0 * math.pi / 4.0) <= angle <= (-math.pi / 4.0) # -135 to -45 deg
         return False
 
     def _get_sector_info(self, direction, threshold_m, min_pts):
+        """Aggregate information for a specific sector using buffered memory."""
         min_dist        = float("inf")
         valid_count     = 0
         threshold_pts   = []
@@ -141,7 +188,7 @@ class LidarSkillServer(object):
                 elif dist < min_dist:
                     min_dist = dist
 
-        if len(threshold_pts) > min_pts:
+        if len(threshold_pts) >= min_pts:
             min_dist = min(threshold_pts)
         else:
             if min_dist == float("inf"):
