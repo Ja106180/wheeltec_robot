@@ -85,9 +85,8 @@ private:
 
                     points.push_back({(float)base_p.x(), (float)base_p.y(), dist});
                     
-                    // Apply Manual Inversion (180 deg) ONLY for debug display to match browser UI
-                    // Logic: Browser display often expects points relative to raw laser or has frame quirks
-                    debug_points.push_back({(float)(-base_p.x()), (float)(-base_p.y()), 0.0f});
+                    // No manual inversion here anymore. Points should align with navigation footprint.
+                    debug_points.push_back({(float)base_p.x(), (float)base_p.y(), 0.0f});
                 }
             }
         }
@@ -120,8 +119,8 @@ private:
             if (dist < 0.05) continue;
             
             points.push_back({bx, by, dist});
-            // Apply Manual Inversion (180 deg) ONLY for debug display to match browser UI
-            debug_points.push_back({-bx, -by, 0.0f});
+            // Regular display matching base_footprint frame
+            debug_points.push_back({bx, by, 0.0f});
         }
 
         updatePoints(points, debug_points, msg->header.stamp);
@@ -158,18 +157,19 @@ private:
     }
 
     bool isAvailable() {
-        return !latest_points_.empty() && (ros::Time::now() - last_update_stamp_).toSec() < 2.0;
+        if (latest_points_.empty() || last_update_stamp_.isZero()) return false;
+        return (ros::Time::now() - last_update_stamp_).toSec() < 2.0;
     }
 
     std::string getSectorResult(std::string direction) {
         std::lock_guard<std::mutex> lock(mutex_);
         float min_dist = 1e6;
         int count = 0;
-        bool has_obs = false;
 
         for (const auto& p : latest_points_) {
             float angle = atan2(p.y, p.x);
             bool in_sector = false;
+            // Standard Sector Logic relative to base_footprint
             if (direction == "front") in_sector = abs(angle) < (M_PI/4.0);
             else if (direction == "back") in_sector = abs(angle) > (3.0*M_PI/4.0);
             else if (direction == "left") in_sector = (angle >= M_PI/4.0 && angle <= 3.0*M_PI/4.0);
@@ -183,6 +183,7 @@ private:
 
         Json::Value root;
         root["direction"] = direction;
+        // Logic check: if we have enough points and the closest is within threshold
         if (count >= min_noise_points_ && min_dist <= obstacle_threshold_) {
             root["has_obstacle"] = true;
             root["min_distance_m"] = round(min_dist * 1000.0) / 1000.0;
@@ -259,6 +260,9 @@ private:
 int main(int argc, char** argv) {
     ros::init(argc, argv, "lidar_skill_node");
     LidarSkillNode node;
-    ros::spin();
+    // Use AsyncSpinner to keep node responsive during service calls
+    ros::AsyncSpinner spinner(2); 
+    spinner.start();
+    ros::waitForShutdown();
     return 0;
 }

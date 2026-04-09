@@ -189,6 +189,8 @@ private:
 int main(int argc, char** argv) {
     ros::init(argc, argv, "safe_move_node");
     SafeMoveNode node;
-    ros::spin();
+    ros::AsyncSpinner spinner(2);
+    spinner.start();
+    ros::waitForShutdown();
     return 0;
 }
