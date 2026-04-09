@@ -50,6 +50,7 @@ private:
             
             // Get laser pos in base frame for relative distance
             tf::StampedTransform transform;
+            // Use ros::Time(0) for the latest available transform
             tf_listener_.lookupTransform(base_frame_, msg->header.frame_id, ros::Time(0), transform);
             float lx_base = transform.getOrigin().x();
             float ly_base = transform.getOrigin().y();

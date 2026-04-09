@@ -55,6 +55,7 @@ private:
         
         geometry_msgs::TransformStamped transform;
         try {
+            // Use ros::Time(0) to get the latest available transform and avoid extrapolation errors
             transform = tf_buffer_.lookupTransform(base_frame_, msg->header.frame_id, ros::Time(0));
         } catch (tf2::TransformException &ex) {
             ROS_WARN_THROTTLE(5, "Costmap TF error: %s", ex.what());
@@ -83,7 +84,10 @@ private:
                     if (dist < 0.1) continue;
 
                     points.push_back({(float)base_p.x(), (float)base_p.y(), dist});
-                    debug_points.push_back({(float)base_p.x(), (float)base_p.y(), 0.0f});
+                    
+                    // Apply Manual Inversion (180 deg) ONLY for debug display to match browser UI
+                    // Logic: Browser display often expects points relative to raw laser or has frame quirks
+                    debug_points.push_back({(float)(-base_p.x()), (float)(-base_p.y()), 0.0f});
                 }
             }
         }
@@ -116,7 +120,8 @@ private:
             if (dist < 0.05) continue;
             
             points.push_back({bx, by, dist});
-            debug_points.push_back({bx, by, 0.0f});
+            // Apply Manual Inversion (180 deg) ONLY for debug display to match browser UI
+            debug_points.push_back({-bx, -by, 0.0f});
         }
 
         updatePoints(points, debug_points, msg->header.stamp);
