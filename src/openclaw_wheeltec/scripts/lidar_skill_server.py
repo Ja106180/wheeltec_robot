@@ -3,8 +3,9 @@
 """
 LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
 
-Uses tf2_ros and tf2_sensor_msgs for robust PointCloud2 transformation.
-Matches ROS Navigation logic (Footprint filtering + persistence).
+Uses laser_geometry.transformLaserScanToPointCloud() — the same method
+as ROS Navigation's obstacle_layer — for correct frame transformation.
+Matches Navigation logic (Footprint filtering + persistence).
 """
 
 from __future__ import print_function
@@ -12,8 +13,7 @@ from __future__ import print_function
 import json
 import math
 import rospy
-import tf2_ros
-import tf2_sensor_msgs
+import tf
 import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
 from sensor_msgs.msg import LaserScan, PointCloud2
@@ -21,7 +21,7 @@ from std_srvs.srv import Trigger, TriggerResponse
 
 
 class LidarSkillServer(object):
-    """Provides obstacle detection using official tf2 PointCloud2 transformation."""
+    """Provides obstacle detection using transformLaserScanToPointCloud (Navigation-grade)."""
 
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
@@ -47,9 +47,8 @@ class LidarSkillServer(object):
         # PC Memory: List of (bx, by, dist, timestamp)
         self._point_memory = []
 
-        # TF2 Setup
-        self._tf_buffer = tf2_ros.Buffer()
-        self._tf_listener = tf2_ros.TransformListener(self._tf_buffer)
+        # TF1 Setup — matches Navigation's projector_.transformLaserScanToPointCloud(*tf_)
+        self._tf_listener = tf.TransformListener()
         
         self._projector = lg.LaserProjection()
 
@@ -73,27 +72,37 @@ class LidarSkillServer(object):
         rospy.loginfo("LidarSkillServer ready (Navigation-Grade Mode). Listening on %s", scan_topic)
 
     def _scan_cb(self, scan_msg):
-        """High-reliability PointCloud2 transformation and footprint filtering."""
+        """Navigation-grade PointCloud2 transformation and footprint filtering.
+        
+        Uses transformLaserScanToPointCloud() — the SAME method as
+        navigation's obstacle_layer.cpp line 255 — to project the scan
+        directly into base_footprint in one atomic step.
+        This correctly applies the laser→base_footprint TF (which includes
+        the yaw=π rotation for the physically reversed LiDAR).
+        """
         try:
-            # 1. Project LaserScan to PointCloud2 (in source frame)
-            cloud_in = self._projector.projectLaser(scan_msg)
-
-            # 2. Lookup Transform and Transform Cloud
-            trans = self._tf_buffer.lookup_transform(
-                self._base_frame, 
-                cloud_in.header.frame_id, 
-                rospy.Time(0), 
+            # 1. Wait for TF to be available (same as navigation's tf2 filter tolerance)
+            self._tf_listener.waitForTransform(
+                self._base_frame,
+                scan_msg.header.frame_id,
+                scan_msg.header.stamp,
                 rospy.Duration(1.0)
             )
-            
-            # transform the whole cloud efficiently to robot base frame
-            cloud_out = tf2_sensor_msgs.do_transform_cloud(cloud_in, trans)
+
+            # 2. Project LaserScan DIRECTLY into base_footprint frame (ONE STEP)
+            #    This is identical to navigation's obstacle_layer.cpp:
+            #      projector_.transformLaserScanToPointCloud(frame_id, *message, cloud, *tf_);
+            #    It projects polar (angle,range) → XY AND applies the laser→base_footprint
+            #    TF (including the yaw=π rotation) in one atomic operation.
+            cloud_base = self._projector.transformLaserScanToPointCloud(
+                self._base_frame, scan_msg, self._tf_listener
+            )
 
             # 3. Filter points using Footprint Polygon
             points = []
             debug_points = []
             
-            for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
+            for p in pc2.read_points(cloud_base, field_names=("x", "y", "z"), skip_nans=True):
                 bx, by = p[0], p[1]
                 dist = math.sqrt(bx*bx + by*by)
                 
@@ -128,14 +137,15 @@ class LidarSkillServer(object):
 
             # 5. Publish Filtered PointCloud to Web UI
             if debug_points:
-                header = cloud_out.header
+                from std_msgs.msg import Header
+                header = Header()
                 header.stamp    = now
                 header.frame_id = self._base_frame
                 d_cloud = pc2.create_cloud_xyz32(header, debug_points)
                 self._debug_pub.publish(d_cloud)
 
-        except (tf2_ros.LookupException, tf2_ros.ConnectivityException, tf2_ros.ExtrapolationException) as e:
-            rospy.logwarn_throttle(5.0, "LidarSkillServer TF2 Lookup Error: %s", str(e))
+        except tf.Exception as e:
+            rospy.logwarn_throttle(5.0, "LidarSkillServer TF Lookup Error: %s", str(e))
         except Exception as e:
             rospy.logwarn_throttle(5.0, "LidarSkillServer Unexpected Error: %s", str(e))
 
