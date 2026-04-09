@@ -10,9 +10,11 @@
 #include <std_srvs/Trigger.h>
 
 #include <tf/transform_listener.h>
+#include <tf2/LinearMath/Transform.h>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
 #include <tf2_sensor_msgs/tf2_sensor_msgs.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 #include <laser_geometry/laser_geometry.h>
 
 class LidarSkillNode {
@@ -95,8 +97,8 @@ private:
 
         sensor_msgs::PointCloud2 cloud;
         try {
-            projector_.transformLaserScanToPointCloud(base_frame_, *msg, cloud, tf_listener_);
-        } catch (tf::TransformException &ex) {
+            projector_.transformLaserScanToPointCloud(base_frame_, *msg, cloud, tf_buffer_);
+        } catch (tf2::TransformException &ex) {
             ROS_WARN_THROTTLE(5, "Scan TF error: %s", ex.what());
             return;
         }
