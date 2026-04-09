@@ -3,8 +3,8 @@
 """
 LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
 
-Uses laser_geometry.transformLaserScanToPointCloud() — the same method
-as ROS Navigation's obstacle_layer — for correct frame transformation.
+Uses projectLaser() + manual TF matrix application to correctly
+transform scan points into the robot base frame.
 Matches Navigation logic (Footprint filtering + persistence).
 """
 
@@ -21,7 +21,7 @@ from std_srvs.srv import Trigger, TriggerResponse
 
 
 class LidarSkillServer(object):
-    """Provides obstacle detection using transformLaserScanToPointCloud (Navigation-grade)."""
+    """Provides obstacle detection using projectLaser + TF matrix (Navigation-grade)."""
 
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
@@ -74,14 +74,14 @@ class LidarSkillServer(object):
     def _scan_cb(self, scan_msg):
         """Navigation-grade PointCloud2 transformation and footprint filtering.
         
-        Uses transformLaserScanToPointCloud() — the SAME method as
-        navigation's obstacle_layer.cpp line 255 — to project the scan
-        directly into base_footprint in one atomic step.
-        This correctly applies the laser→base_footprint TF (which includes
-        the yaw=π rotation for the physically reversed LiDAR).
+        Python's LaserProjection only has projectLaser() (C++ also has
+        transformLaserScanToPointCloud). So we:
+          1. projectLaser() → cloud in laser frame
+          2. Manually apply laser→base_footprint TF rotation matrix
+        This correctly handles the yaw=π rotation for reversed LiDAR mounting.
         """
         try:
-            # 1. Wait for TF to be available (same as navigation's tf2 filter tolerance)
+            # 1. Wait for TF to be available
             self._tf_listener.waitForTransform(
                 self._base_frame,
                 scan_msg.header.frame_id,
@@ -89,21 +89,33 @@ class LidarSkillServer(object):
                 rospy.Duration(1.0)
             )
 
-            # 2. Project LaserScan DIRECTLY into base_footprint frame (ONE STEP)
-            #    This is identical to navigation's obstacle_layer.cpp:
-            #      projector_.transformLaserScanToPointCloud(frame_id, *message, cloud, *tf_);
-            #    It projects polar (angle,range) → XY AND applies the laser→base_footprint
-            #    TF (including the yaw=π rotation) in one atomic operation.
-            cloud_base = self._projector.transformLaserScanToPointCloud(
-                self._base_frame, scan_msg, self._tf_listener
-            )
+            # 2. Project LaserScan to PointCloud2 in laser frame
+            cloud_in = self._projector.projectLaser(scan_msg)
 
-            # 3. Filter points using Footprint Polygon
+            # 3. Get TF rotation matrix from laser → base_footprint
+            #    For WHEELTEC: this includes yaw=π to correct the reversed LiDAR mounting
+            (trans, rot) = self._tf_listener.lookupTransform(
+                self._base_frame,
+                scan_msg.header.frame_id,
+                rospy.Time(0)
+            )
+            # Build 4x4 homogeneous transform matrix from quaternion + translation
+            import tf.transformations as tft
+            mat = tft.quaternion_matrix(rot)
+            mat[0][3] = trans[0]
+            mat[1][3] = trans[1]
+            mat[2][3] = trans[2]
+
+            # 4. Apply TF to each point and filter using Footprint Polygon
             points = []
             debug_points = []
             
-            for p in pc2.read_points(cloud_base, field_names=("x", "y", "z"), skip_nans=True):
-                bx, by = p[0], p[1]
+            for p in pc2.read_points(cloud_in, field_names=("x", "y", "z"), skip_nans=True):
+                # Apply rotation + translation (laser frame → base_footprint frame)
+                lx, ly, lz = p[0], p[1], p[2]
+                bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
+                by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
+
                 dist = math.sqrt(bx*bx + by*by)
                 
                 # Hardware noise filter
@@ -116,7 +128,7 @@ class LidarSkillServer(object):
                 points.append((bx, by, dist))
                 debug_points.append([bx, by, 0.0])
 
-            # 4. Obstacle Memory (Persistence Logic)
+            # 5. Obstacle Memory (Persistence Logic)
             now = rospy.Time.now()
             new_memory = []
             
@@ -135,7 +147,7 @@ class LidarSkillServer(object):
             # Sync processed list for sector logic
             self._latest_points = [(p[0], p[1], p[2]) for p in self._point_memory]
 
-            # 5. Publish Filtered PointCloud to Web UI
+            # 6. Publish Filtered PointCloud to Web UI
             if debug_points:
                 from std_msgs.msg import Header
                 header = Header()
