@@ -82,10 +82,12 @@ class LidarSkillServer(object):
         """
         try:
             # 1. Wait for TF to be available
+            #    Use rospy.Time(0) = "latest available" to avoid startup
+            #    extrapolation errors (scan arrives before TF buffer is ready)
             self._tf_listener.waitForTransform(
                 self._base_frame,
                 scan_msg.header.frame_id,
-                scan_msg.header.stamp,
+                rospy.Time(0),
                 rospy.Duration(1.0)
             )
 
