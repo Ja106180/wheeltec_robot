@@ -13,7 +13,8 @@ from __future__ import print_function
 import json
 import math
 import rospy
-import tf
+import tf2_ros
+import tf2_sensor_msgs.tf2_sensor_msgs as tf2_sm
 import sensor_msgs.point_cloud2 as pc2
 from nav_msgs.msg import OccupancyGrid
 from sensor_msgs.msg import PointCloud2, LaserScan
@@ -48,8 +49,10 @@ class LidarSkillServer(object):
         # PC Memory: List of (bx, by, dist, timestamp)
         self._point_memory = []
 
-        # TF Setup
-        self._tf_listener = tf.TransformListener()
+        # TF2 Setup
+        self._tf_buffer = tf2_ros.Buffer()
+        self._tf_listener = tf2_ros.TransformListener(self._tf_buffer)
+        self._projector = lg.LaserProjection()
         
         # Status tracking
         self._last_costmap_time = 0
@@ -84,39 +87,32 @@ class LidarSkillServer(object):
             return
 
         try:
-            # 1. Get Transform (laser -> base_footprint)
-            self._tf_listener.waitForTransform(self._base_frame, scan_msg.header.frame_id, rospy.Time(0), rospy.Duration(0.5))
-            (trans, rot) = self._tf_listener.lookupTransform(self._base_frame, scan_msg.header.frame_id, rospy.Time(0))
-            
-            import tf.transformations as tft
-            mat = tft.quaternion_matrix(rot)
-            mat[0][3] = trans[0]
-            mat[1][3] = trans[1]
-            mat[2][3] = trans[2]
+            # 1. Project to PointCloud2 in laser frame
+            cloud_in = self._projector.projectLaser(scan_msg)
 
-            # 2. Manual Projection (Robust: no dependency on laser_geometry attributes)
+            # 2. Transform to base_footprint using tf2
+            #    Matches navigation's exact math pipeline
+            trans = self._tf_buffer.lookup_transform(
+                self._base_frame,
+                scan_msg.header.frame_id,
+                rospy.Time(0),
+                rospy.Duration(0.5)
+            )
+            cloud_out = tf2_sm.do_transform_cloud(cloud_in, trans)
+
+            # 3. Process cloud points
             points_base = []
             debug_points = []
             
-            angle = scan_msg.angle_min
-            for r in scan_msg.ranges:
-                if scan_msg.range_min < r < scan_msg.range_max:
-                    # Laser frame coord
-                    lx = r * math.cos(angle)
-                    ly = r * math.sin(angle)
-                    
-                    # Transform to robot base frame
-                    bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][3]
-                    by = mat[1][0]*lx + mat[1][1]*ly + mat[1][3]
-                    
-                    dist = math.sqrt(bx*bx + by*by)
-                    if dist > 0.05: # Simple noise filter
-                        points_base.append((bx, by, dist))
-                        debug_points.append([bx, by, 0.0])
-                
-                angle += scan_msg.angle_increment
+            for p in pc2.read_points(cloud_out, field_names=("x", "y", "z"), skip_nans=True):
+                # Now the points p are already in base_footprint frame
+                bx, by = p[0], p[1]
+                dist = math.sqrt(bx*bx + by*by)
+                if dist > 0.05:
+                    points_base.append((bx, by, dist))
+                    debug_points.append([bx, by, 0.0])
 
-            # 3. Update Status
+            # 4. Update Status
             now = rospy.Time.now()
             self._scan_stamp    = now
             self._latest_points = points_base
@@ -140,25 +136,27 @@ class LidarSkillServer(object):
         """
         self._last_costmap_time = rospy.get_time()
         try:
-            # 1. Wait for TF (map/odom -> base_footprint)
-            self._tf_listener.waitForTransform(
+            # 1. Get Transform map/odom -> base_footprint
+            trans = self._tf_buffer.lookup_transform(
                 self._base_frame,
                 grid_msg.header.frame_id,
                 rospy.Time(0),
                 rospy.Duration(1.0)
             )
 
-            # 2. Get TF matrix
-            (trans, rot) = self._tf_listener.lookupTransform(
-                self._base_frame,
-                grid_msg.header.frame_id,
-                rospy.Time(0)
-            )
+            # 2. Extract matrix for grid processing
+            # For 2D grids, manual matrix is still needed for grid-to-map conversion
+            # but we use tf2's transform logic for the base math.
             import tf.transformations as tft
-            mat = tft.quaternion_matrix(rot)
-            mat[0][3] = trans[0]
-            mat[1][3] = trans[1]
-            mat[2][3] = trans[2]
+            q = [trans.transform.rotation.x, trans.transform.rotation.y, 
+                 trans.transform.rotation.z, trans.transform.rotation.w]
+            t = [trans.transform.translation.x, trans.transform.translation.y, 
+                 trans.transform.translation.z]
+            
+            mat = tft.quaternion_matrix(q)
+            mat[0][3] = t[0]
+            mat[1][3] = t[1]
+            mat[2][3] = t[2]
 
             # 3. Process Grid
             res    = grid_msg.info.resolution
