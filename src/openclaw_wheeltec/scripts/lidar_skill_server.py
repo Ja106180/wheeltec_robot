@@ -16,7 +16,7 @@ import rospy
 import tf
 import sensor_msgs.point_cloud2 as pc2
 from nav_msgs.msg import OccupancyGrid
-from sensor_msgs.msg import PointCloud2
+from sensor_msgs.msg import PointCloud2, LaserScan
 from std_srvs.srv import Trigger, TriggerResponse
 
 
@@ -26,6 +26,7 @@ class LidarSkillServer(object):
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
         costmap_topic         = rospy.get_param("~costmap_topic",      "/move_base/local_costmap/costmap")
+        scan_topic            = rospy.get_param("~scan_topic",         "/scan")
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
@@ -50,15 +51,17 @@ class LidarSkillServer(object):
         # TF Setup
         self._tf_listener = tf.TransformListener()
         
-        # Latest transformed points: list of (bx, by, dist)
-        self._latest_points = []
-        self._scan_stamp    = None
+        # Status tracking
+        self._last_costmap_time = 0
+        self._latest_points     = []
+        self._scan_stamp        = None
 
         # GLOBAL TOPIC for Green points in Web UI
         self._debug_pub  = rospy.Publisher("/openclaw/debug_cloud", PointCloud2, queue_size=1)
 
-        # Subscribe to local costmap
+        # Listen to BOTH (Hybird Mode)
         rospy.Subscriber(costmap_topic, OccupancyGrid, self._costmap_cb, queue_size=1)
+        rospy.Subscriber(scan_topic,    LaserScan,     self._scan_cb,    queue_size=1)
 
         # Services
         rospy.Service("~check_front",      Trigger, self._check_front)
@@ -69,11 +72,73 @@ class LidarSkillServer(object):
 
         rospy.loginfo("LidarSkillServer ready (Costmap-Driven Mode). Listening on %s", costmap_topic)
 
+
+
+    def _scan_cb(self, scan_msg):
+        """
+        Fallback logic: Project raw LaserScan if Costmap is not available.
+        Only runs if Costmap hasn't updated in over 1 second.
+        """
+        # If we are getting fresh costmap data, skip raw scan processing to save CPU
+        if (rospy.get_time() - self._last_costmap_time) < 1.0:
+            return
+
+        try:
+            # 1. Get Transform (laser -> base_footprint)
+            self._tf_listener.waitForTransform(self._base_frame, scan_msg.header.frame_id, rospy.Time(0), rospy.Duration(0.5))
+            (trans, rot) = self._tf_listener.lookupTransform(self._base_frame, scan_msg.header.frame_id, rospy.Time(0))
+            
+            import tf.transformations as tft
+            mat = tft.quaternion_matrix(rot)
+            mat[0][3] = trans[0]
+            mat[1][3] = trans[1]
+            mat[2][3] = trans[2]
+
+            # 2. Manual Projection (Robust: no dependency on laser_geometry attributes)
+            points_base = []
+            debug_points = []
+            
+            angle = scan_msg.angle_min
+            for r in scan_msg.ranges:
+                if scan_msg.range_min < r < scan_msg.range_max:
+                    # Laser frame coord
+                    lx = r * math.cos(angle)
+                    ly = r * math.sin(angle)
+                    
+                    # Transform to robot base frame
+                    bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][3]
+                    by = mat[1][0]*lx + mat[1][1]*ly + mat[1][3]
+                    
+                    dist = math.sqrt(bx*bx + by*by)
+                    if dist > 0.05: # Simple noise filter
+                        points_base.append((bx, by, dist))
+                        debug_points.append([bx, by, 0.0])
+                
+                angle += scan_msg.angle_increment
+
+            # 3. Update Status
+            now = rospy.Time.now()
+            self._scan_stamp    = now
+            self._latest_points = points_base
+
+            # 4. Publish Debug (same as costmap)
+            if debug_points:
+                from std_msgs.msg import Header
+                header = Header()
+                header.stamp    = now
+                header.frame_id = self._base_frame
+                d_cloud = pc2.create_cloud_xyz32(header, debug_points)
+                self._debug_pub.publish(d_cloud)
+
+        except Exception as e:
+            rospy.logwarn_throttle(5.0, "LidarSkillServer Fallback Error: %s", str(e))
+
     def _costmap_cb(self, grid_msg):
         """
         Processes the local occupancy grid from navigate's costmap.
         Zero inversion risk: relying on navigation stack's already-correct coordinates.
         """
+        self._last_costmap_time = rospy.get_time()
         try:
             # 1. Wait for TF (map/odom -> base_footprint)
             self._tf_listener.waitForTransform(
