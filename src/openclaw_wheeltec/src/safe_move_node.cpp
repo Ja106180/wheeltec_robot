@@ -22,7 +22,7 @@ public:
         // Parameters
         pnh.param<std::string>("scan_topic", scan_topic_, "/scan");
         pnh.param<std::string>("base_frame", base_frame_, "base_footprint");
-        pnh.param<double>("obstacle_threshold", obstacle_threshold_, 0.45);
+        pnh.param<double>("obstacle_threshold", obstacle_threshold_, 1.0);
         pnh.param<double>("linear_speed", linear_speed_, 0.25);
         pnh.param<double>("max_duration", max_duration_, 10.0);
         pnh.param<double>("check_rate", check_rate_, 10.0);

@@ -18,7 +18,7 @@
   <!-- 2. LiDAR Skill Server (C++ Mode) -->
   <node pkg="openclaw_wheeltec" type="lidar_skill_node" name="lidar_skill_server" output="screen">
     <param name="~base_frame" value="base_footprint" />
-    <param name="~obstacle_threshold" value="0.45" />
+    <param name="~obstacle_threshold" value="1.0" />
     <param name="~min_noise_points" value="2" />
   </node>
 
@@ -31,7 +31,7 @@
 
   <!-- 4. Safe Move Server (C++ Mode) -->
   <node pkg="openclaw_wheeltec" type="safe_move_node" name="safe_move_server" output="screen">
-    <param name="~obstacle_threshold" value="0.45" />
+    <param name="~obstacle_threshold" value="1.0" />
     <param name="~linear_speed"       value="0.25" />
   </node>
 

@@ -27,7 +27,7 @@ public:
         pnh.param<std::string>("costmap_topic", costmap_topic_, "/move_base/local_costmap/costmap");
         pnh.param<std::string>("scan_topic", scan_topic_, "/scan");
         pnh.param<std::string>("base_frame", base_frame_, "base_footprint");
-        pnh.param<double>("obstacle_threshold", obstacle_threshold_, 0.45);
+        pnh.param<double>("obstacle_threshold", obstacle_threshold_, 1.0);
         pnh.param<int>("min_noise_points", min_noise_points_, 2);
 
         // Publishers
