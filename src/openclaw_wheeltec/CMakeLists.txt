@@ -9,6 +9,12 @@ find_package(catkin REQUIRED COMPONENTS
   std_msgs
   std_srvs
   message_generation
+  laser_geometry
+  tf
+  tf2
+  tf2_ros
+  tf2_sensor_msgs
+  nav_msgs
 )
 
 add_service_files(
@@ -28,12 +34,21 @@ generate_messages(
 )
 
 catkin_package(
-  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime
+  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime laser_geometry tf tf2 tf2_ros tf2_sensor_msgs nav_msgs
 )
 
 include_directories(
   ${catkin_INCLUDE_DIRS}
 )
+
+## Build C++ Nodes
+add_executable(lidar_skill_node src/lidar_skill_node.cpp)
+target_link_libraries(lidar_skill_node ${catkin_LIBRARIES})
+add_dependencies(lidar_skill_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+add_executable(safe_move_node src/safe_move_node.cpp)
+target_link_libraries(safe_move_node ${catkin_LIBRARIES})
+add_dependencies(safe_move_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 catkin_install_python(PROGRAMS
   scripts/lidar_skill_server.py
@@ -44,3 +59,4 @@ catkin_install_python(PROGRAMS
   scripts/map_manager.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
+
