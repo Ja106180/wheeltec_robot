@@ -1,11 +1,11 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-LiDAR Skill Server for OpenClaw + WHEELTEC Integration.
+LiDAR Skill Server (Costmap Mode) for OpenClaw + WHEELTEC Integration.
 
-Uses projectLaser() + manual TF matrix application to correctly
-transform scan points into the robot base frame.
-Matches Navigation logic (Footprint filtering + persistence).
+Subscribes to ROS Navigation's local costmap to detect obstacles.
+This provides 100% coordinate alignment with the navigation stack.
+Matches ROS Navigation logic (pre-filtered obstacles + inflation).
 """
 
 from __future__ import print_function
@@ -14,18 +14,18 @@ import json
 import math
 import rospy
 import tf
-import laser_geometry.laser_geometry as lg
 import sensor_msgs.point_cloud2 as pc2
-from sensor_msgs.msg import LaserScan, PointCloud2
+from nav_msgs.msg import OccupancyGrid
+from sensor_msgs.msg import PointCloud2
 from std_srvs.srv import Trigger, TriggerResponse
 
 
 class LidarSkillServer(object):
-    """Provides obstacle detection using projectLaser + TF matrix (Navigation-grade)."""
+    """Provides obstacle detection using ROS Navigation's Local Costmap."""
 
     def __init__(self):
         # Parameters — defaults adapted for WHEELTEC
-        scan_topic            = rospy.get_param("~scan_topic",         "/scan")
+        costmap_topic         = rospy.get_param("~costmap_topic",      "/move_base/local_costmap/costmap")
         self._default_threshold = rospy.get_param("~obstacle_threshold",   0.45)
         self._base_frame      = rospy.get_param("~base_frame",         "base_footprint")
         self._min_pts         = rospy.get_param("~min_noise_points",   2)
@@ -47,20 +47,18 @@ class LidarSkillServer(object):
         # PC Memory: List of (bx, by, dist, timestamp)
         self._point_memory = []
 
-        # TF1 Setup — matches Navigation's projector_.transformLaserScanToPointCloud(*tf_)
+        # TF Setup
         self._tf_listener = tf.TransformListener()
         
-        self._projector = lg.LaserProjection()
-
         # Latest transformed points: list of (bx, by, dist)
         self._latest_points = []
         self._scan_stamp    = None
 
-        # GLOBAL TOPIC for Cyan/Green points in Web UI
+        # GLOBAL TOPIC for Green points in Web UI
         self._debug_pub  = rospy.Publisher("/openclaw/debug_cloud", PointCloud2, queue_size=1)
 
-        # Subscribe to laser scan
-        rospy.Subscriber(scan_topic, LaserScan, self._scan_cb, queue_size=1)
+        # Subscribe to local costmap
+        rospy.Subscriber(costmap_topic, OccupancyGrid, self._costmap_cb, queue_size=1)
 
         # Services
         rospy.Service("~check_front",      Trigger, self._check_front)
@@ -69,117 +67,86 @@ class LidarSkillServer(object):
         rospy.Service("~check_right",      Trigger, self._check_right)
         rospy.Service("~scan_environment", Trigger, self._scan_environment)
 
-        rospy.loginfo("LidarSkillServer ready (Navigation-Grade Mode). Listening on %s", scan_topic)
+        rospy.loginfo("LidarSkillServer ready (Costmap-Driven Mode). Listening on %s", costmap_topic)
 
-    def _scan_cb(self, scan_msg):
-        """Navigation-grade PointCloud2 transformation and footprint filtering.
-        
-        Python's LaserProjection only has projectLaser() (C++ also has
-        transformLaserScanToPointCloud). So we:
-          1. projectLaser() → cloud in laser frame
-          2. Manually apply laser→base_footprint TF rotation matrix
-        This correctly handles the yaw=π rotation for reversed LiDAR mounting.
+    def _costmap_cb(self, grid_msg):
+        """
+        Processes the local occupancy grid from navigate's costmap.
+        Zero inversion risk: relying on navigation stack's already-correct coordinates.
         """
         try:
-            # 1. Wait for TF to be available
-            #    Use rospy.Time(0) = "latest available" to avoid startup
-            #    extrapolation errors (scan arrives before TF buffer is ready)
+            # 1. Wait for TF (map/odom -> base_footprint)
             self._tf_listener.waitForTransform(
                 self._base_frame,
-                scan_msg.header.frame_id,
+                grid_msg.header.frame_id,
                 rospy.Time(0),
                 rospy.Duration(1.0)
             )
 
-            # 2. Project LaserScan to PointCloud2 in laser frame
-            cloud_in = self._projector.projectLaser(scan_msg)
-
-            # 3. Get TF rotation matrix from laser → base_footprint
-            #    For WHEELTEC: this includes yaw=π to correct the reversed LiDAR mounting
+            # 2. Get TF matrix
             (trans, rot) = self._tf_listener.lookupTransform(
                 self._base_frame,
-                scan_msg.header.frame_id,
+                grid_msg.header.frame_id,
                 rospy.Time(0)
             )
-            # Build 4x4 homogeneous transform matrix from quaternion + translation
             import tf.transformations as tft
             mat = tft.quaternion_matrix(rot)
             mat[0][3] = trans[0]
             mat[1][3] = trans[1]
             mat[2][3] = trans[2]
 
-            # 4. Apply TF to each point and filter using Footprint Polygon
-            points = []
-            debug_points = []
+            # 3. Process Grid
+            res    = grid_msg.info.resolution
+            width  = grid_msg.info.width
+            origin = grid_msg.info.origin.position
             
-            for p in pc2.read_points(cloud_in, field_names=("x", "y", "z"), skip_nans=True):
-                # Apply rotation + translation (laser frame → base_footprint frame)
-                lx, ly, lz = p[0], p[1], p[2]
-                bx = mat[0][0]*lx + mat[0][1]*ly + mat[0][2]*lz + mat[0][3]
-                by = mat[1][0]*lx + mat[1][1]*ly + mat[1][2]*lz + mat[1][3]
+            points_base = []
+            debug_points_robot = []
 
-                dist = math.sqrt(bx*bx + by*by)
-                
-                # Hardware noise filter
-                if dist < 0.05: continue
-                
-                # FOOTPRINT FILTER: Ignore robot body using polygon check
-                if self._is_inside_footprint(bx, by):
-                    continue
+            for y_idx in range(grid_msg.info.height):
+                for x_idx in range(width):
+                    idx = y_idx * width + x_idx
+                    cost = grid_msg.data[idx]
+                    
+                    if cost >= 90: # Lethal obstacle or very high cost
+                        # Coordinate in costmap frame (usually 'map' or 'odom')
+                        mx = origin.x + x_idx * res
+                        my = origin.y + y_idx * res
+                        
+                        # Transform to robot base frame
+                        bx = mat[0][0]*mx + mat[0][1]*my + mat[0][3]
+                        by = mat[1][0]*mx + mat[1][1]*my + mat[1][3]
+                        
+                        dist = math.sqrt(bx*bx + by*by)
+                        
+                        # Note: Costmap usually has the footprint cleared, 
+                        # but we do a safe-check for very close noise.
+                        if dist < 0.1: continue
 
-                points.append((bx, by, dist))
-                debug_points.append([bx, by, 0.0])
+                        points_base.append((bx, by, dist))
+                        debug_points_robot.append([bx, by, 0.0])
 
-            # 5. Obstacle Memory (Persistence Logic)
+            # 4. Obstacle Memory (Minimal persistence for costmap, it's already stable)
             now = rospy.Time.now()
-            new_memory = []
-            
-            # Keep existing points that haven't aged out
-            for p in self._point_memory:
-                if (now - p[3]).to_sec() < self._persistence:
-                    new_memory.append(p)
-            
-            # Add new points
-            for pt in points:
-                new_memory.append((pt[0], pt[1], pt[2], now))
-            
-            self._point_memory = new_memory
             self._scan_stamp    = now
+            self._latest_points = points_base
+            # Persistence is handled by the costmap rolling window/update rate.
 
-            # Sync processed list for sector logic
-            self._latest_points = [(p[0], p[1], p[2]) for p in self._point_memory]
-
-            # 6. Publish Filtered PointCloud to Web UI
-            if debug_points:
+            # 5. Publish Filtered PointCloud to Web UI (in base_footprint frame)
+            if debug_points_robot:
                 from std_msgs.msg import Header
                 header = Header()
                 header.stamp    = now
                 header.frame_id = self._base_frame
-                d_cloud = pc2.create_cloud_xyz32(header, debug_points)
+                d_cloud = pc2.create_cloud_xyz32(header, debug_points_robot)
                 self._debug_pub.publish(d_cloud)
 
         except tf.Exception as e:
-            rospy.logwarn_throttle(5.0, "LidarSkillServer TF Lookup Error: %s", str(e))
+            rospy.logwarn_throttle(5.0, "LidarSkillServer Costmap TF Error: %s", str(e))
         except Exception as e:
-            rospy.logwarn_throttle(5.0, "LidarSkillServer Unexpected Error: %s", str(e))
+            rospy.logwarn_throttle(5.0, "LidarSkillServer Costmap Error: %s", str(e))
 
 
-    def _is_inside_footprint(self, x, y):
-        """Robust Point-in-Polygon logic for robot self-filtering (Navigation Standard)."""
-        n = len(self._footprint)
-        inside = False
-        p1x, p1y = self._footprint[0]
-        for i in range(n + 1):
-            p2x, p2y = self._footprint[i % n]
-            if y > min(p1y, p2y):
-                if y <= max(p1y, p2y):
-                    if x <= max(p1x, p2x):
-                        if p1y != p2y:
-                            xints = (y - p1y) * (p2x - p1x) / (p2y - p1y) + p1x
-                        if p1x == p2x or x <= xints:
-                            inside = not inside
-            p1x, p1y = p2x, p2y
-        return inside
 
     @staticmethod
     def _in_sector(bx, by, direction):
