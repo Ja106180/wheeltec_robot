@@ -91,16 +91,28 @@ private:
             }
         }
 
-        updatePoints(points, debug_points, ros::Time::now());
+        updatePoints(points, debug_points, ros::Time::now(), msg->header.frame_id);
     }
 
     void scanCallback(const sensor_msgs::LaserScan::ConstPtr& msg) {
         // Fallback if costmap is stale (> 1s)
         if ((ros::Time::now() - last_costmap_time_).toSec() < 1.0) return;
 
-        sensor_msgs::PointCloud2 cloud;
+        // 1. Project to PointCloud2 in LASER frame (for perfect visualization overlap)
+        sensor_msgs::PointCloud2 cloud_laser;
         try {
-            projector_.transformLaserScanToPointCloud(base_frame_, *msg, cloud, tf_buffer_);
+            projector_.projectLaser(*msg, cloud_laser);
+        } catch (std::exception &ex) {
+            ROS_WARN_THROTTLE(5, "Scan project error: %s", ex.what());
+            return;
+        }
+
+        // 2. Transform to base_footprint internally for SERVICE logic
+        sensor_msgs::PointCloud2 cloud_base;
+        try {
+            geometry_msgs::TransformStamped trans = tf_buffer_.lookupTransform(
+                base_frame_, msg->header.frame_id, ros::Time(0), ros::Duration(0.1));
+            tf2_sm::do_transform_cloud(cloud_laser, cloud_base, trans);
         } catch (tf2::TransformException &ex) {
             ROS_WARN_THROTTLE(5, "Scan TF error: %s", ex.what());
             return;
@@ -109,24 +121,27 @@ private:
         std::vector<Point> points;
         std::vector<std::vector<float>> debug_points;
 
-        sensor_msgs::PointCloud2ConstIterator<float> iter_x(cloud, "x");
-        sensor_msgs::PointCloud2ConstIterator<float> iter_y(cloud, "y");
-
-        for (; iter_x != iter_x.end(); ++iter_x, ++iter_y) {
-            float bx = *iter_x;
-            float by = *iter_y;
+        // Extract transformed points for detection
+        sensor_msgs::PointCloud2ConstIterator<float> iter_x_base(cloud_base, "x");
+        sensor_msgs::PointCloud2ConstIterator<float> iter_y_base(cloud_base, "y");
+        for (; iter_x_base != iter_x_base.end(); ++iter_x_base, ++iter_y_base) {
+            float bx = *iter_x_base;
+            float by = *iter_y_base;
             float dist = sqrt(bx*bx + by*by);
-            if (dist < 0.05) continue;
-            
-            points.push_back({bx, by, dist});
-            // Regular display matching base_footprint frame
-            debug_points.push_back({bx, by, 0.0f});
+            if (dist > 0.05) points.push_back({bx, by, dist});
         }
 
-        updatePoints(points, debug_points, msg->header.stamp);
+        // Extract raw points for VISUALIZATION (in laser frame to match red dots)
+        sensor_msgs::PointCloud2ConstIterator<float> iter_lx(cloud_laser, "x");
+        sensor_msgs::PointCloud2ConstIterator<float> iter_ly(cloud_laser, "y");
+        for (; iter_lx != iter_lx.end(); ++iter_lx, ++iter_ly) {
+            debug_points.push_back({*iter_lx, *iter_ly, 0.0f});
+        }
+
+        updatePoints(points, debug_points, msg->header.stamp, msg->header.frame_id);
     }
 
-    void updatePoints(const std::vector<Point>& points, const std::vector<std::vector<float>>& debug_vec, ros::Time stamp) {
+    void updatePoints(const std::vector<Point>& points, const std::vector<std::vector<float>>& debug_vec, ros::Time stamp, std::string debug_frame) {
         std::lock_guard<std::mutex> lock(mutex_);
         latest_points_ = points;
         last_update_stamp_ = stamp;
@@ -134,7 +149,7 @@ private:
         if (!debug_vec.empty()) {
             sensor_msgs::PointCloud2 debug_cloud;
             debug_cloud.header.stamp = stamp;
-            debug_cloud.header.frame_id = base_frame_;
+            debug_cloud.header.frame_id = debug_frame; // USE LASER FRAME FOR OVERLAP
             debug_cloud.height = 1;
             debug_cloud.width = debug_vec.size();
             debug_cloud.is_dense = false;
