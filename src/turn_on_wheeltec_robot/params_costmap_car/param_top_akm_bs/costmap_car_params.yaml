@@ -17,6 +17,7 @@ inflation_layer:
   #是否开启膨胀层
   enabled: true 
   #代价地图数值随与障碍物距离下降的比值，越大会导致路径规划越靠近障碍物
-  cost_scaling_factor: 1.0
+  cost_scaling_factor: 2.5 #【优化】调整梯度，让小车更倾向于走中间
   #机器人膨胀半径，影响路径规划，单位：m
-  inflation_radius: 0.3
+  # 小车宽度约0.6m，半宽0.3m。设置为0.55m可确保过门时有更好的居中余量
+  inflation_radius: 0.55 

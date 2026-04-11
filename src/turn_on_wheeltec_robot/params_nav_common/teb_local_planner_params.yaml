@@ -6,9 +6,9 @@ TebLocalPlannerROS:
   map_frame: map #代价地图的TF参考坐标系
 
   #障碍物参数
-  min_obstacle_dist: 0.10 #和障碍物最小距离，直接影响机器人避障效果
+  min_obstacle_dist: 0.30 #【优化】增大避障距离到30cm，确保护航安全与居中
   include_costmap_obstacles: True #是否将动态障碍物预测为速度模型，
-  costmap_obstacles_behind_robot_dist: 0.3 #限制机器人后方规划时考虑的局部成本地图障碍物
+  costmap_obstacles_behind_robot_dist: 0.5 #【优化】增加后方探测深度，虽然主雷达有盲区，但增加视野范围总归是好的
   obstacle_poses_affected: 11  #障碍物姿态受影响0~30
   costmap_converter_plugin: ""
   costmap_converter_spin_thread: True
@@ -45,10 +45,10 @@ TebLocalPlannerROS:
   weight_kinematics_turning_radius: 1
   weight_optimaltime: 1 #必须大于0
   weight_shortest_path: 0
-  weight_obstacle: 90
-  weight_inflation: 0.2
-  weight_dynamic_obstacle: 10 
-  weight_dynamic_obstacle_inflation: 0.2
+  weight_obstacle: 100 #【优化】增加障碍物权重
+  weight_inflation: 5.0 #【优化】增加膨胀权重从0.2到5.0，迫使小车在过门时选择居中路径
+  weight_dynamic_obstacle: 20 
+  weight_dynamic_obstacle_inflation: 0.5
   weight_viapoint: 1
   weight_adapt_factor: 2
 
@@ -77,7 +77,9 @@ TebLocalPlannerROS:
   shrink_horizon_backup: True
   shrink_horizon_min_duration: 8
   oscillation_recovery: True
-  oscillation_v_eps: 0.08
-  oscillation_omega_eps: 0.08
-  oscillation_recovery_min_duration: 6
+  oscillation_v_eps: 0.1
+  oscillation_omega_eps: 0.1
+  oscillation_recovery_min_duration: 10
   oscillation_filter_duration: 10
+  oscillation_reset_dist: 0.15 #【优化】设定震荡重置距离，消除左右蛇行晃动
+  allow_init_with_backwards_motion: False #【优化】禁止以倒车启动

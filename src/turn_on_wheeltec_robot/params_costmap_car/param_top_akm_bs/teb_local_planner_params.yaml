@@ -6,14 +6,14 @@ TebLocalPlannerROS:
   #机器人参数
   max_vel_x: 0.15 #最大x前向速度，单位：m/s
   max_vel_y: 0.0 #最大y前向速度，单位：m/s，非全向移动小车需要设置为0
-  max_vel_x_backwards: 0.15 #最大后退速度，单位：m/s
+  max_vel_x_backwards: 0.0 #【优化】彻底禁用后退，解决后部盲区撞墙问题
   max_vel_theta: 1.3  #最大转向角速度，单位：rad/s
   acc_lim_x: 0.35  #最大x向加速度，单位：m/s^2
   acc_lim_y: 0.0  #最大y向加速度，，单位：m/s^2,非全向移动小车需要设置为0
   acc_lim_theta: 0.55  #最大角加速度，单位：rad/s^2
 
   #阿克曼小车参数，非阿克曼小车设置为0
-  min_turning_radius: 0.9 #机器人最小转弯半径
+  min_turning_radius: 1.1 #【优化】设置为1.1，提供更大的转弯余量，消除转向抖动
   wheelbase: 0.590 #机器人轴距，前轮与后轮的距离
   cmd_angle_instead_rotvel: False #true则cmd_vel/angular/z内的数据是舵机角度
                                   #无论是不是阿克曼小车都设置为false，因为我们的阿克曼机器人内部进行了速度转换
@@ -40,7 +40,7 @@ TebLocalPlannerROS:
     #vertices: [[-0.133, -0.125],[-0.133, 0.125],[0.133,0.125],[0.133, -0.125]]
         
     global_plan_overwrite_orientation: True
-    weight_kinematics_forward_drive: 8
+    weight_kinematics_forward_drive: 1000.0 #【优化】极大增加前向权重，迫使算法仅规划前进路线
 
     type: polygon
     vertices: [[-0.13, -0.30],  [-0.13, 0.30],  [0.7,0.28],   [0.7, -0.30]]    #机器人形状 for top_akm_bs backAxleCenter
