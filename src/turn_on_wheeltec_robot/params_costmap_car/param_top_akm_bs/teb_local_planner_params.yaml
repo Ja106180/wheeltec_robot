@@ -23,7 +23,7 @@ TebLocalPlannerROS:
   weight_kinematics_turning_radius: 10.0 # 增加转弯约束权重
   weight_optimaltime: 1.0
   weight_obstacle: 100.0
-  weight_inflation: 5.0
+  weight_inflation: 100.0 # 恢复正常避障权重，防止在狭窄处卡死
 
   #用于局部路径规划的机器人外形
   footprint_model:    
@@ -31,8 +31,8 @@ TebLocalPlannerROS:
     vertices: [[-0.13, -0.30],  [-0.13, 0.30],  [0.7,0.28],   [0.7, -0.30]]
 
   #目标点误差允许值
-  xy_goal_tolerance: 0.25  
-  yaw_goal_tolerance: 0.15 
+  xy_goal_tolerance: 0.35  # 放宽容差，防止小车在终点反复横跳
+  yaw_goal_tolerance: 0.25 
   free_goal_vel: True    
 
   #轨道配置参数
