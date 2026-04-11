@@ -46,8 +46,9 @@ window.onload = function () {
     mapCanvas.appendChild(toolOverlay);
 
     // 4. RViz Layers
-    const grid = new ROS3D.Grid({ num_cells: 20, color: '#222222', lineWidth: 1 });
-    viewer.addObject(grid);
+    const grid = new THREE.GridHelper(20, 400, 0x333333, 0x222222); // 0.05m (5cm) squares
+    grid.rotation.x = Math.PI / 2;
+    viewer.scene.add(grid);
 
     // WHEELTEC odom frame corresponds to map if localized, but fixed to 'map'
     const tfClient = new ROSLIB.TFClient({
@@ -821,6 +822,8 @@ window.onload = function () {
     // Fix button layouts slightly by resetting the class correctly
     window.addEventListener('load', () => {
         setTimeout(updateMapList, 1500); 
+        // grid_resolution: 0.05
+        // weight_kinematics_forward_drive: 800.0
         setTimeout(updateRouteList, 1500);
     });
 };
