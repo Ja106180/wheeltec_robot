@@ -9,8 +9,10 @@ window.onload = function () {
     // 1. ROS Connection
     const ros = new ROSLIB.Ros({ url: 'ws://' + window.location.hostname + ':9090' });
     ros.on('connection', () => {
+        console.log('Connected to websocket server.');
         safeUI('conn-status', el => { el.innerText = '在线'; el.className = 'status-badge online'; });
         updateMapList();
+        updateRouteList();
     });
     ros.on('error', () => safeUI('conn-status', el => { el.innerText = '连接错误'; el.className = 'status-badge offline'; }));
     ros.on('close', () => safeUI('conn-status', el => { el.innerText = '离线'; el.className = 'status-badge offline'; }));
@@ -208,16 +210,24 @@ window.onload = function () {
 
     function drawRouteVisuals() {
         while(routeVisualGroup.children.length > 0) routeVisualGroup.remove(routeVisualGroup.children[0]);
-        if (!currentRouteData.goals.length) return;
+        
+        // Draw all saved goals
+        const allGoals = [...currentRouteData.goals];
+        // CRITICAL: Also draw the goal currently being labeled for real-time feedback
+        if (currentGoal && currentGoal.pose) {
+            allGoals.push(currentGoal);
+        }
+
+        if (allGoals.length === 0) return;
 
         const sphereGeo = new THREE.SphereGeometry(0.1, 12, 12);
         const goalMat = new THREE.MeshBasicMaterial({ color: 0x00ffcc });
         const wpMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
         const lineMat = new THREE.LineBasicMaterial({ color: 0x00ffcc, linewidth: 1, transparent: true, opacity: 0.5 });
 
-        currentRouteData.goals.forEach((g, gIdx) => {
+        allGoals.forEach((g, gIdx) => {
             const positions = [];
-            const goalLetter = g.name.toUpperCase();
+            const goalLetter = g.name ? g.name.toUpperCase() : "?";
 
             // Add waypoints
             g.waypoints.forEach((wp, wIdx) => {
@@ -492,8 +502,8 @@ window.onload = function () {
                         <button id="p-finish" class="btn" style="flex:1;background:#4caf50;color:#fff;border:none;">全部标完并保存</button>
                     </div>`, {
                     'p-add-wp': () => { labelingState = 'waypoint'; },
-                    'p-next-goal': () => { currentRouteData.goals.push(currentGoal); drawRouteVisuals(); labelingState = 'goal'; },
-                    'p-finish': () => { currentRouteData.goals.push(currentGoal); finalizeRoute(); }
+                    'p-next-goal': () => { currentRouteData.goals.push(currentGoal); currentGoal = null; drawRouteVisuals(); labelingState = 'goal'; },
+                    'p-finish': () => { currentRouteData.goals.push(currentGoal); currentGoal = null; finalizeRoute(); }
                 });
             } else if (labelingState === 'waypoint') {
                 currentGoal.waypoints.push({ x: dragStartPos.x, y: dragStartPos.y, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 });
@@ -506,9 +516,11 @@ window.onload = function () {
                     </div>`, {
                     'p-wp-cont': () => { labelingState = 'waypoint'; },
                     'p-wp-done': () => { 
+                        const finishedName = currentGoal ? currentGoal.name.toUpperCase() : "";
                         currentRouteData.goals.push(currentGoal); 
+                        currentGoal = null;
                         drawRouteVisuals();
-                        showPrompt(`<h3>主点 ${currentGoal.name.toUpperCase()}的分组已完成</h3><p>还要继续在地图上标下一个大点（如点位B）吗？</p>
+                        showPrompt(`<h3>主点 ${finishedName} 的分组已完成</h3><p>还要继续在地图上标下一个大点（如点位B）吗？</p>
                             <div style="display:flex;gap:10px;margin-top:20px;">
                                 <button id="p-go-next" class="btn btn-primary" style="flex:1">标下一个主点</button>
                                 <button id="p-go-finish" class="btn" style="flex:1;background:#4caf50;color:#fff;border:none;">标完了，保存路线</button>
@@ -622,18 +634,6 @@ window.onload = function () {
     safeUI('btn-patrol-add', el => el.onclick = () => setTool('patrol_add'));
 
     safeUI('btn-route-label', el => el.onclick = startRouteLabeling);
-
-    function finalizeRoute() {
-        setTool('none');
-        labelingState = 'none';
-        const name = prompt("请输入这套路线的名称 (如：巡检路线1)：", "route_" + new Date().getHours() + new Date().getMinutes());
-        if (name) {
-            saveRouteSrv.callService(new ROSLIB.ServiceRequest({ route_name: name, route_json: JSON.stringify(currentRouteData) }), res => {
-                alert(res.message);
-                updateRouteList();
-            });
-        }
-    }
 
     function updateRouteList() {
         listRoutesSrv.callService(new ROSLIB.ServiceRequest({}), res => {

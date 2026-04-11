@@ -19,10 +19,13 @@ class RouteSkillNode:
         pkg_path = self.rp.get_path('openclaw_wheeltec')
         self.routes_dir = os.path.join(pkg_path, 'routes')
         
-        # MoveBase Action Client
-        self.move_base = actionlib.SimpleActionClient("move_base", MoveBaseAction)
-        rospy.loginfo("Waiting for move_base action server...")
-        # self.move_base.wait_for_server() # Non-blocking to allow service advertising
+        # Diagnostic check
+        if not os.path.exists(self.routes_dir):
+            rospy.logwarn("Routes directory missing, creating: %s", self.routes_dir)
+            os.makedirs(self.routes_dir)
+        else:
+            files = os.listdir(self.routes_dir)
+            rospy.loginfo("Route Skill Node Initialized. Path: %s. Found files: %s", self.routes_dir, str(files))
         
         # Service
         self.srv = rospy.Service('~execute_goal', ExecuteGoal, self.handle_execute_goal)
