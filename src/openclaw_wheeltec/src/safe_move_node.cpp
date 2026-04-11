@@ -4,22 +4,22 @@
 #include <mutex>
 #include <thread>
 
-#include <sensor_msgs/LaserScan.h>
+#include <nav_msgs/OccupancyGrid.h>
 #include <geometry_msgs/Twist.h>
 #include <std_srvs/Trigger.h>
 
-#include <tf/transform_listener.h>
-#include <laser_geometry/laser_geometry.h>
-#include <sensor_msgs/PointCloud2.h>
-#include <sensor_msgs/point_cloud2_iterator.h>
+#include <tf2/LinearMath/Transform.h>
+#include <tf2_ros/transform_listener.h>
+#include <tf2_ros/buffer.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 class SafeMoveNode {
-public:
-    SafeMoveNode() {
+    SafeMoveNode() : tf_listener_(tf_buffer_) {
         ros::NodeHandle nh;
         ros::NodeHandle pnh("~");
-
+        
         // Parameters
+        pnh.param<std::string>("costmap_topic", costmap_topic_, "/move_base/local_costmap/costmap");
         pnh.param<std::string>("scan_topic", scan_topic_, "/scan");
         pnh.param<std::string>("base_frame", base_frame_, "base_footprint");
         pnh.param<double>("obstacle_threshold", obstacle_threshold_, 1.0);
@@ -30,7 +30,7 @@ public:
 
         // Publishers & Subscribers
         cmd_vel_pub_ = nh.advertise<geometry_msgs::Twist>("/cmd_vel", 1);
-        scan_sub_ = nh.subscribe(scan_topic_, 1, &SafeMoveNode::scanCallback, this);
+        costmap_sub_ = nh.subscribe(costmap_topic_, 1, &SafeMoveNode::costmapCallback, this);
 
         // Services
         srv_forward_  = pnh.advertiseService("safe_move_forward",  &SafeMoveNode::handleForward, this);
@@ -42,46 +42,47 @@ public:
 private:
     struct Point { float bx, by, dist_l; };
 
-    void scanCallback(const sensor_msgs::LaserScan::ConstPtr& msg) {
-        sensor_msgs::PointCloud2 cloud;
+    void costmapCallback(const nav_msgs::OccupancyGrid::ConstPtr& msg) {
+        last_update_time_ = ros::Time::now();
+        
+        geometry_msgs::TransformStamped transform;
         try {
-            projector_.transformLaserScanToPointCloud(base_frame_, *msg, cloud, tf_listener_);
-            
-            // Get laser pos in base frame for relative distance
-            tf::StampedTransform transform;
-            // Use ros::Time(0) for the latest available transform
-            tf_listener_.lookupTransform(base_frame_, msg->header.frame_id, ros::Time(0), transform);
-            float lx_base = transform.getOrigin().x();
-            float ly_base = transform.getOrigin().y();
-
-            std::vector<Point> points;
-            sensor_msgs::PointCloud2ConstIterator<float> iter_x(cloud, "x");
-            sensor_msgs::PointCloud2ConstIterator<float> iter_y(cloud, "y");
-
-            for (; iter_x != iter_x.end(); ++iter_x, ++iter_y) {
-                float bx = *iter_x;
-                float by = *iter_y;
-                
-                float dx = bx - lx_base;
-                float dy = by - ly_base;
-                float dist_l = sqrt(dx*dx + dy*dy);
-                
-                if (dist_l < self_filter_radius_) continue;
-                
-                points.push_back({bx, by, dist_l});
-            }
-
-            std::lock_guard<std::mutex> lock(mutex_);
-            latest_points_ = points;
-            last_scan_time_ = ros::Time::now();
-        } catch (tf::TransformException &ex) {
-            ROS_WARN_THROTTLE(5, "SafeMoveNode TF error: %s", ex.what());
+            transform = tf_buffer_.lookupTransform(base_frame_, msg->header.frame_id, ros::Time(0));
+        } catch (tf2::TransformException &ex) {
+            ROS_WARN_THROTTLE(5, "SafeMove Costmap TF error: %s", ex.what());
+            return;
         }
+
+        tf2::Transform tf;
+        tf2::fromMsg(transform.transform, tf);
+
+        float res = msg->info.resolution;
+        float origin_x = msg->info.origin.position.x;
+        float origin_y = msg->info.origin.position.y;
+
+        std::vector<Point> points;
+        for (unsigned int y = 0; y < msg->info.height; ++y) {
+            for (unsigned int x = 0; x < msg->info.width; ++x) {
+                int8_t cost = msg->data[y * msg->info.width + x];
+                if (cost >= 90) { // Lethal
+                    tf2::Vector3 map_p(origin_x + x * res, origin_y + y * res, 0);
+                    tf2::Vector3 base_p = tf * map_p;
+
+                    float dist = sqrt(base_p.x()*base_p.x() + base_p.y()*base_p.y());
+                    if (dist < self_filter_radius_) continue;
+
+                    points.push_back({(float)base_p.x(), (float)base_p.y(), dist});
+                }
+            }
+        }
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        latest_points_ = points;
     }
 
     bool hasObstacle(std::string direction, float& min_obs_dist) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if ((ros::Time::now() - last_scan_time_).toSec() > 2.0) return false;
+        if ((ros::Time::now() - last_update_time_).toSec() > 2.0) return false;
 
         std::vector<float> close_pts;
         float scene_min = 1e6;
@@ -167,17 +168,17 @@ private:
 
     // ROS
     ros::Publisher cmd_vel_pub_;
-    ros::Subscriber scan_sub_;
+    ros::Subscriber costmap_sub_;
     ros::ServiceServer srv_forward_, srv_backward_;
-    tf::TransformListener tf_listener_;
-    laser_geometry::LaserProjection projector_;
+    tf2_ros::Buffer tf_buffer_;
+    tf2_ros::TransformListener tf_listener_;
 
     // Data
-    std::string scan_topic_, base_frame_;
+    std::string costmap_topic_, scan_topic_, base_frame_;
     double obstacle_threshold_, linear_speed_, check_rate_, self_filter_radius_;
     int min_noise_points_;
     std::vector<Point> latest_points_;
-    ros::Time last_scan_time_ = ros::Time(0);
+    ros::Time last_update_time_ = ros::Time(0);
     std::mutex mutex_;
 };
 

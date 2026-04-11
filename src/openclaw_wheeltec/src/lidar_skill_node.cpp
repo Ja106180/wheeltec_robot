@@ -4,18 +4,14 @@
 #include <mutex>
 
 #include <nav_msgs/OccupancyGrid.h>
-#include <sensor_msgs/LaserScan.h>
 #include <sensor_msgs/PointCloud2.h>
 #include <sensor_msgs/point_cloud2_iterator.h>
 #include <std_srvs/Trigger.h>
 
-#include <tf/transform_listener.h>
 #include <tf2/LinearMath/Transform.h>
 #include <tf2_ros/transform_listener.h>
 #include <tf2_ros/buffer.h>
-#include <tf2_sensor_msgs/tf2_sensor_msgs.h>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
-#include <laser_geometry/laser_geometry.h>
 
 class LidarSkillNode {
 public:
@@ -29,13 +25,13 @@ public:
         pnh.param<std::string>("base_frame", base_frame_, "base_footprint");
         pnh.param<double>("obstacle_threshold", obstacle_threshold_, 1.0);
         pnh.param<int>("min_noise_points", min_noise_points_, 2);
+        pnh.param<double>("self_filter_radius", self_filter_radius_, 0.15);
 
         // Publishers
         debug_pub_ = nh.advertise<sensor_msgs::PointCloud2>("/openclaw/debug_cloud", 1);
 
-        // Subscribers (Hybrid)
+        // Subscribers (Exclusively Costmap)
         costmap_sub_ = nh.subscribe(costmap_topic_, 1, &LidarSkillNode::costmapCallback, this);
-        scan_sub_    = nh.subscribe(scan_topic_, 1, &LidarSkillNode::scanCallback, this);
 
         // Services
         services_.push_back(pnh.advertiseService("check_front", &LidarSkillNode::checkFront, this));
@@ -44,18 +40,15 @@ public:
         services_.push_back(pnh.advertiseService("check_right", &LidarSkillNode::checkRight, this));
         services_.push_back(pnh.advertiseService("scan_environment", &LidarSkillNode::scanEnvironment, this));
 
-        ROS_INFO("LidarSkillNode initialized (C++ Hybrid Mode). Base Frame: %s", base_frame_.c_str());
+        ROS_INFO("LidarSkillNode initialized (C++ Costmap-Only Mode). Base Frame: %s", base_frame_.c_str());
     }
 
 private:
     struct Point { float x, y, dist; };
 
     void costmapCallback(const nav_msgs::OccupancyGrid::ConstPtr& msg) {
-        last_costmap_time_ = ros::Time::now();
-        
         geometry_msgs::TransformStamped transform;
         try {
-            // Use ros::Time(0) to get the latest available transform and avoid extrapolation errors
             transform = tf_buffer_.lookupTransform(base_frame_, msg->header.frame_id, ros::Time(0));
         } catch (tf2::TransformException &ex) {
             ROS_WARN_THROTTLE(5, "Costmap TF error: %s", ex.what());
@@ -69,7 +62,6 @@ private:
         float origin_x = msg->info.origin.position.x;
         float origin_y = msg->info.origin.position.y;
         
-        // Convert transform to simple vars for performance
         tf2::Transform tf;
         tf2::fromMsg(transform.transform, tf);
 
@@ -81,64 +73,15 @@ private:
                     tf2::Vector3 base_p = tf * map_p;
 
                     float dist = sqrt(base_p.x()*base_p.x() + base_p.y()*base_p.y());
-                    if (dist < 0.1) continue;
+                    if (dist < self_filter_radius_) continue;
 
                     points.push_back({(float)base_p.x(), (float)base_p.y(), dist});
-                    
-                    // No manual inversion here anymore. Points should align with navigation footprint.
                     debug_points.push_back({(float)base_p.x(), (float)base_p.y(), 0.0f});
                 }
             }
         }
 
         updatePoints(points, debug_points, ros::Time::now(), msg->header.frame_id);
-    }
-
-    void scanCallback(const sensor_msgs::LaserScan::ConstPtr& msg) {
-        // Fallback if costmap is stale (> 1s)
-        if ((ros::Time::now() - last_costmap_time_).toSec() < 1.0) return;
-
-        // 1. Project to PointCloud2 in LASER frame (for perfect visualization overlap)
-        sensor_msgs::PointCloud2 cloud_laser;
-        try {
-            projector_.projectLaser(*msg, cloud_laser);
-        } catch (std::exception &ex) {
-            ROS_WARN_THROTTLE(5, "Scan project error: %s", ex.what());
-            return;
-        }
-
-        // 2. Transform to base_footprint internally for SERVICE logic
-        sensor_msgs::PointCloud2 cloud_base;
-        try {
-            geometry_msgs::TransformStamped trans = tf_buffer_.lookupTransform(
-                base_frame_, msg->header.frame_id, ros::Time(0), ros::Duration(0.1));
-            tf2::doTransform(cloud_laser, cloud_base, trans);
-        } catch (tf2::TransformException &ex) {
-            ROS_WARN_THROTTLE(5, "Scan TF error: %s", ex.what());
-            return;
-        }
-
-        std::vector<Point> points;
-        std::vector<std::vector<float>> debug_points;
-
-        // Extract transformed points for detection
-        sensor_msgs::PointCloud2ConstIterator<float> iter_x_base(cloud_base, "x");
-        sensor_msgs::PointCloud2ConstIterator<float> iter_y_base(cloud_base, "y");
-        for (; iter_x_base != iter_x_base.end(); ++iter_x_base, ++iter_y_base) {
-            float bx = *iter_x_base;
-            float by = *iter_y_base;
-            float dist = sqrt(bx*bx + by*by);
-            if (dist > 0.05) points.push_back({bx, by, dist});
-        }
-
-        // Extract raw points for VISUALIZATION (in laser frame to match red dots)
-        sensor_msgs::PointCloud2ConstIterator<float> iter_lx(cloud_laser, "x");
-        sensor_msgs::PointCloud2ConstIterator<float> iter_ly(cloud_laser, "y");
-        for (; iter_lx != iter_lx.end(); ++iter_lx, ++iter_ly) {
-            debug_points.push_back({*iter_lx, *iter_ly, 0.0f});
-        }
-
-        updatePoints(points, debug_points, msg->header.stamp, msg->header.frame_id);
     }
 
     void updatePoints(const std::vector<Point>& points, const std::vector<std::vector<float>>& debug_vec, ros::Time stamp, std::string debug_frame) {
@@ -254,19 +197,16 @@ private:
     }
 
     // ROS
-    ros::Subscriber costmap_sub_, scan_sub_;
+    ros::Subscriber costmap_sub_;
     ros::Publisher debug_pub_;
     std::vector<ros::ServiceServer> services_;
     tf2_ros::Buffer tf_buffer_;
     tf2_ros::TransformListener tf_listener_;
-    tf::TransformListener tf_listener_legacy_; // Needed for laser_geometry legacy API
-    laser_geometry::LaserProjection projector_;
 
     // Data
     std::string costmap_topic_, scan_topic_, base_frame_;
-    double obstacle_threshold_;
+    double obstacle_threshold_, self_filter_radius_;
     int min_noise_points_;
-    ros::Time last_costmap_time_ = ros::Time(0);
     ros::Time last_update_stamp_ = ros::Time(0);
     std::vector<Point> latest_points_;
     std::mutex mutex_;
