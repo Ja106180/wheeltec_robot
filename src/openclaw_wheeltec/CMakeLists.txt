@@ -58,10 +58,8 @@ add_dependencies(safe_move_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXP
 
 
 catkin_install_python(PROGRAMS
-  scripts/lidar_skill_server.py
   scripts/robot_beacon.py
   scripts/move_skill_server.py
-  scripts/safe_move_server.py
   scripts/web_host.py
   scripts/map_manager.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}

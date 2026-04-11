@@ -6,7 +6,7 @@
 
 #include <sensor_msgs/LaserScan.h>
 #include <geometry_msgs/Twist.h>
-#include <openclaw_wheeltec/MoveTimed.h>
+#include <std_srvs/Trigger.h>
 
 #include <tf/transform_listener.h>
 #include <laser_geometry/laser_geometry.h>
@@ -24,7 +24,6 @@ public:
         pnh.param<std::string>("base_frame", base_frame_, "base_footprint");
         pnh.param<double>("obstacle_threshold", obstacle_threshold_, 1.0);
         pnh.param<double>("linear_speed", linear_speed_, 0.25);
-        pnh.param<double>("max_duration", max_duration_, 10.0);
         pnh.param<double>("check_rate", check_rate_, 10.0);
         pnh.param<int>("min_noise_points", min_noise_points_, 2);
         pnh.param<double>("self_filter_radius", self_filter_radius_, 0.15);
@@ -108,8 +107,7 @@ private:
         return false;
     }
 
-    bool handleMove(std::string direction, float duration, openclaw_wheeltec::MoveTimed::Response& res) {
-        float target_duration = (duration > 0) ? duration : max_duration_;
+    bool handleMove(std::string direction, std_srvs::Trigger::Response& res) {
         float vel_x = (direction == "forward") ? linear_speed_ : -linear_speed_;
         
         geometry_msgs::Twist move_cmd, stop_cmd;
@@ -117,13 +115,10 @@ private:
 
         ros::Rate rate(check_rate_);
         ros::Time start_time = ros::Time::now();
-        std::string stop_reason = "max_duration_reached";
+        std::string stop_reason = "finished"; // Default if interrupted
         float final_obs_dist = -1.0;
 
         while (ros::ok()) {
-            double elapsed = (ros::Time::now() - start_time).toSec();
-            if (elapsed >= target_duration) break;
-
             float obs_dist;
             if (hasObstacle(direction, obs_dist)) {
                 stop_reason = "obstacle_detected";
@@ -153,7 +148,7 @@ private:
             root["summary"] = buf;
         } else {
             char buf[256];
-            snprintf(buf, sizeof(buf), "小车已到达移动时间 (%.1f 秒)，自动停止。未发现障碍物。", total_elapsed);
+            snprintf(buf, sizeof(buf), "小车已停止。未发现障碍物。总时间：%.1f 秒。", total_elapsed);
             root["summary"] = buf;
         }
 
@@ -163,11 +158,11 @@ private:
         return true;
     }
 
-    bool handleForward(openclaw_wheeltec::MoveTimed::Request& req, openclaw_wheeltec::MoveTimed::Response& res) {
-        return handleMove("forward", req.duration, res);
+    bool handleForward(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
+        return handleMove("forward", res);
     }
-    bool handleBackward(openclaw_wheeltec::MoveTimed::Request& req, openclaw_wheeltec::MoveTimed::Response& res) {
-        return handleMove("backward", req.duration, res);
+    bool handleBackward(std_srvs::Trigger::Request& req, std_srvs::Trigger::Response& res) {
+        return handleMove("backward", res);
     }
 
     // ROS
@@ -179,7 +174,7 @@ private:
 
     // Data
     std::string scan_topic_, base_frame_;
-    double obstacle_threshold_, linear_speed_, max_duration_, check_rate_, self_filter_radius_;
+    double obstacle_threshold_, linear_speed_, check_rate_, self_filter_radius_;
     int min_noise_points_;
     std::vector<Point> latest_points_;
     ros::Time last_scan_time_ = ros::Time(0);
