@@ -74,6 +74,9 @@
                 <div class="control-group" style="margin-top: 5px;">
                     <button id="btn-clear-noise" class="btn" style="width: 100%; border-color: #ff3366; color: #ff3366; font-size: 0.75rem;">框选清扫地图噪点</button>
                 </div>
+                <div class="control-group" style="margin-top: 5px;">
+                    <button id="btn-route-label" class="btn" style="width: 100%; border-color: #ffaa00; color: #ffaa00;">标点导航路线 (A,B,C...)</button>
+                </div>
             </div>
 
             <div class="panel patrol-panel">
@@ -84,6 +87,20 @@
                 </div>
                 <div class="control-group">
                     <button id="btn-patrol-start" class="btn btn-primary" style="width: 100%;">🚀 开始全自动巡航</button>
+                </div>
+            </div>
+
+            <div class="panel route-mgmt-panel">
+                <h3>层级导航路线管理</h3>
+                <div class="control-group">
+                    <label>选择已存路线：</label>
+                    <select id="select-routes">
+                        <option value="">-- 请选择 --</option>
+                    </select>
+                    <div style="display: flex; gap: 5px; margin-top: 5px; width: 100%;">
+                        <button id="btn-load-route" class="btn btn-primary" style="flex: 2;">加载路线</button>
+                        <button id="btn-delete-route" class="btn btn-danger" style="flex: 1;">删除</button>
+                    </div>
                 </div>
             </div>
 

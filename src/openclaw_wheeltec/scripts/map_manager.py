@@ -16,6 +16,9 @@ import signal
 import rospkg
 from std_srvs.srv import Trigger, TriggerResponse
 from openclaw_wheeltec.srv import SaveMap, SaveMapResponse, ListMaps, ListMapsResponse, LoadMap, LoadMapResponse, DeleteMap, DeleteMapResponse, ClearRegion, ClearRegionResponse
+from openclaw_wheeltec.srv import SaveRoute, SaveRouteResponse, ListRoutes, ListRoutesResponse, LoadRoute, LoadRouteResponse, DeleteRoute, DeleteRouteResponse
+from std_msgs.msg import String
+import json
 import yaml
 
 class MapManager:
@@ -25,11 +28,15 @@ class MapManager:
         # Paths
         script_dir = os.path.dirname(os.path.realpath(__file__))
         self.maps_dir = os.path.join(script_dir, '..', 'maps')
-        if not os.path.exists(self.maps_dir):
-            os.makedirs(self.maps_dir)
+        self.routes_dir = os.path.join(script_dir, '..', 'routes')
+        if not os.path.exists(self.routes_dir):
+            os.makedirs(self.routes_dir)
 
         self.mapping_process = None
         self.map_server_process = None
+
+        # Route State
+        self.active_route_pub = rospy.Publisher('/openclaw/active_route', String, queue_size=1, latch=True)
 
         # Services
         rospy.Service('~list_maps', ListMaps, self.handle_list_maps)
@@ -38,6 +45,12 @@ class MapManager:
         rospy.Service('~load_map', LoadMap, self.handle_load_map)
         rospy.Service('~delete_map', DeleteMap, self.handle_delete_map)
         rospy.Service('~clear_region', ClearRegion, self.handle_clear_region)
+
+        # New Route Services
+        rospy.Service('~list_routes', ListRoutes, self.handle_list_routes)
+        rospy.Service('~save_route', SaveRoute, self.handle_save_route)
+        rospy.Service('~load_route', LoadRoute, self.handle_load_route)
+        rospy.Service('~delete_route', DeleteRoute, self.handle_delete_route)
 
         rospy.loginfo("Map Manager started (WHEELTEC). Directory: %s", self.maps_dir)
         
@@ -222,8 +235,53 @@ class MapManager:
 
             return ClearRegionResponse(success=True, message="Map updated successfully. Reloading map to display changes.")
 
+    # --- Route Management ---
+
+    def handle_list_routes(self, req):
+        try:
+            files = os.listdir(self.routes_dir)
+            routes = sorted([f.replace('.json', '') for f in files if f.endswith('.json')])
+            return ListRoutesResponse(success=True, routes=routes)
         except Exception as e:
-            return ClearRegionResponse(success=False, message=str(e))
+            return ListRoutesResponse(success=False, routes=[])
+
+    def handle_save_route(self, req):
+        try:
+            file_path = os.path.join(self.routes_dir, req.route_name + ".json")
+            # Validate JSON string
+            data = json.loads(req.route_json)
+            with open(file_path, 'w') as f:
+                json.dump(data, f, indent=2)
+            rospy.loginfo("Saved route: %s", req.route_name)
+            return SaveRouteResponse(success=True, message="Route saved successfully.")
+        except Exception as e:
+            return SaveRouteResponse(success=False, message="Save error: " + str(e))
+
+    def handle_load_route(self, req):
+        try:
+            file_path = os.path.join(self.routes_dir, req.route_name + ".json")
+            if not os.path.exists(file_path):
+                return LoadRouteResponse(success=False, message="Route file not found.")
+            
+            with open(file_path, 'r') as f:
+                content = f.read()
+            
+            # Publish to active route topic
+            self.active_route_pub.publish(content)
+            rospy.loginfo("Loaded route: %s", req.route_name)
+            return LoadRouteResponse(success=True, message="Route loaded and broadcasted.")
+        except Exception as e:
+            return LoadRouteResponse(success=False, message="Load error: " + str(e))
+
+    def handle_delete_route(self, req):
+        try:
+            file_path = os.path.join(self.routes_dir, req.route_name + ".json")
+            if os.path.exists(file_path):
+                os.remove(file_path)
+                return DeleteRouteResponse(success=True, message="Route deleted.")
+            return DeleteRouteResponse(success=False, message="Route not found.")
+        except Exception as e:
+            return DeleteRouteResponse(success=False, message="Delete error: " + str(e))
 
 if __name__ == '__main__':
     try:

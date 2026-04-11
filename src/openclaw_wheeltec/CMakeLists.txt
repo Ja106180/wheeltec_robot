@@ -16,6 +16,8 @@ find_package(catkin REQUIRED COMPONENTS
   tf2_sensor_msgs
   tf2_geometry_msgs
   nav_msgs
+  actionlib
+  move_base_msgs
 )
 
 # Find jsoncpp for service response formatting
@@ -24,11 +26,16 @@ pkg_check_modules(JSONCPP REQUIRED jsoncpp)
 
 add_service_files(
   FILES
-  ListMaps.srv
   SaveMap.srv
   LoadMap.srv
+  ListMaps.srv
   DeleteMap.srv
   ClearRegion.srv
+  SaveRoute.srv
+  LoadRoute.srv
+  ListRoutes.srv
+  DeleteRoute.srv
+  ExecuteGoal.srv
   MoveTimed.srv
 )
 
@@ -39,7 +46,7 @@ generate_messages(
 )
 
 catkin_package(
-  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime laser_geometry tf tf2 tf2_ros tf2_sensor_msgs tf2_geometry_msgs nav_msgs
+  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime laser_geometry tf tf2 tf2_ros tf2_sensor_msgs tf2_geometry_msgs nav_msgs actionlib move_base_msgs
 )
 
 include_directories(
@@ -55,6 +62,10 @@ add_dependencies(lidar_skill_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_E
 add_executable(safe_move_node src/safe_move_node.cpp)
 target_link_libraries(safe_move_node ${catkin_LIBRARIES} ${JSONCPP_LIBRARIES})
 add_dependencies(safe_move_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+add_executable(route_skill_node src/route_skill_node.cpp)
+target_link_libraries(route_skill_node ${catkin_LIBRARIES} ${JSONCPP_LIBRARIES})
+add_dependencies(route_skill_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 
 catkin_install_python(PROGRAMS
