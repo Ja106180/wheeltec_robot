@@ -74,8 +74,7 @@ window.onload = function () {
         material: { size: 0.12, color: 0xff3366, transparent: true, opacity: 0.8 }
     });
 
-    // 4.1 Debug Cloud (Processed Points from Python)
-    // Using Pure Green (#00FF00) and larger size (0.25) to stand out from White/Scan points
+    // 4.1 Debug Cloud (Processed Points from C++)
     const debugScan = new ROS3D.PointCloud2({
         ros: ros,
         tfClient: tfClient,
@@ -83,23 +82,8 @@ window.onload = function () {
         topic: '/openclaw/debug_cloud',
         material: { size: 0.25, color: 0x00ff00, transparent: true, opacity: 0.9 }
     });
-    
-    // Explicitly hide at start to respect the toggle button
-    setTimeout(() => { 
-        if (debugScan) debugScan.visible = false; 
-    }, 1000);
-
-    // Toggle button for processed points
-    safeUI('btn-toggle-debug-cloud', el => {
-        el.onclick = () => {
-            if (debugScan) {
-                debugScan.visible = !debugScan.visible;
-                el.classList.toggle('btn-active', debugScan.visible);
-                el.innerText = debugScan.visible ? "关闭障碍物检测点云" : "开启障碍物检测点云";
-                console.log("Obstacle debug toggle. Visible:", debugScan.visible);
-            }
-        };
-    });
+    // Always visible for overlap check as requested
+    debugScan.visible = true;
 
     // Robot & Trajectory (WHEELTEC Ackermann dimensions: 0.83m x 0.56m)
     const robotBox = new THREE.Mesh(

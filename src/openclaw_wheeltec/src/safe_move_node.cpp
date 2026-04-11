@@ -43,7 +43,10 @@ private:
     struct Point { float bx, by, dist_l; };
 
     void costmapCallback(const nav_msgs::OccupancyGrid::ConstPtr& msg) {
-        last_update_time_ = ros::Time::now();
+        ros::Time now = ros::Time::now();
+        // Throttle: Process at maximum 10Hz to save CPU
+        if ((now - last_update_time_).toSec() < 0.1) return;
+        last_update_time_ = now;
         
         geometry_msgs::TransformStamped transform;
         try {
@@ -55,14 +58,31 @@ private:
 
         tf2::Transform tf;
         tf2::fromMsg(transform.transform, tf);
+        tf2::Transform tf_inv = tf.inverse();
 
         float res = msg->info.resolution;
         float origin_x = msg->info.origin.position.x;
         float origin_y = msg->info.origin.position.y;
 
+        // OPTIMIZATION: Only check cells within the robot's relevant distance
+        // We only care about obstacles within [obstacle_threshold_ + safety_margin]
+        float search_radius = obstacle_threshold_ + 0.5;
+        
+        // Robot pos in Map Frame (the costmap's frame)
+        tf2::Vector3 robot_in_map = tf_inv * tf2::Vector3(0, 0, 0);
+        
+        int center_x = (robot_in_map.x() - origin_x) / res;
+        int center_y = (robot_in_map.y() - origin_y) / res;
+        int cell_radius = search_radius / res;
+
+        int x_min = std::max(0, center_x - cell_radius);
+        int y_min = std::max(0, center_y - cell_radius);
+        int x_max = std::min((int)msg->info.width - 1, center_x + cell_radius);
+        int y_max = std::min((int)msg->info.height - 1, center_y + cell_radius);
+
         std::vector<Point> points;
-        for (unsigned int y = 0; y < msg->info.height; ++y) {
-            for (unsigned int x = 0; x < msg->info.width; ++x) {
+        for (int y = y_min; y <= y_max; ++y) {
+            for (int x = x_min; x <= x_max; ++x) {
                 int8_t cost = msg->data[y * msg->info.width + x];
                 if (cost >= 90) { // Lethal
                     tf2::Vector3 map_p(origin_x + x * res, origin_y + y * res, 0);
@@ -185,7 +205,8 @@ private:
 int main(int argc, char** argv) {
     ros::init(argc, argv, "safe_move_node");
     SafeMoveNode node;
-    ros::AsyncSpinner spinner(2);
+    // Increase threads to 4 to ensure responsiveness during heavy costmap updates
+    ros::AsyncSpinner spinner(4);
     spinner.start();
     ros::waitForShutdown();
     return 0;
