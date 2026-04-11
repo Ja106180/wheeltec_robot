@@ -234,6 +234,9 @@ class MapManager:
             self.handle_load_map(req_load)
 
             return ClearRegionResponse(success=True, message="Map updated successfully. Reloading map to display changes.")
+        except Exception as e:
+            rospy.logerr("Clear region error: %s", str(e))
+            return ClearRegionResponse(success=False, message=str(e))
 
     # --- Route Management ---
 
