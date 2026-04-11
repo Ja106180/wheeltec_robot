@@ -37,6 +37,7 @@ add_service_files(
   DeleteRoute.srv
   ExecuteGoal.srv
   MoveTimed.srv
+  ToggleFollower.srv
 )
 
 generate_messages(
@@ -66,6 +67,10 @@ add_dependencies(safe_move_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXP
 add_executable(route_skill_node src/route_skill_node.cpp)
 target_link_libraries(route_skill_node ${catkin_LIBRARIES} ${JSONCPP_LIBRARIES})
 add_dependencies(route_skill_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+add_executable(lidar_follower_node src/lidar_follower_node.cpp)
+target_link_libraries(lidar_follower_node ${catkin_LIBRARIES})
+add_dependencies(lidar_follower_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 
 catkin_install_python(PROGRAMS
