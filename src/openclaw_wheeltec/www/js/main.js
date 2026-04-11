@@ -178,6 +178,8 @@ window.onload = function () {
     const saveRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/save_route', serviceType: 'openclaw_wheeltec/SaveRoute' });
     const loadRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/load_route', serviceType: 'openclaw_wheeltec/LoadRoute' });
     const deleteRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/delete_route', serviceType: 'openclaw_wheeltec/DeleteRoute' });
+    const executeGoalSrv = new ROSLIB.Service({ ros: ros, name: '/route_skill_node/execute_goal', serviceType: 'openclaw_wheeltec/ExecuteGoal' });
+    const toggleFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/lidar_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
 
     function drawRouteVisuals() {
         while(routeVisualGroup.children.length > 0) routeVisualGroup.remove(routeVisualGroup.children[0]);
@@ -610,6 +612,32 @@ window.onload = function () {
         if (name && confirm("确定要删除路线 [" + name + "] 吗？")) {
             deleteRouteSrv.callService(new ROSLIB.ServiceRequest({ route_name: name }), res => { alert(res.message); updateRouteList(); });
         }
+    });
+
+    safeUI('btn-execute-goal', el => el.onclick = () => {
+        const goalName = document.getElementById('input-goal-name').value;
+        if (!goalName) { alert("司令，请输入要执行的目标名称（如 A, B 或 C）"); return; }
+        executeGoalSrv.callService(new ROSLIB.ServiceRequest({ goal_name: goalName }), res => {
+            if (res.success) document.getElementById('btn-execute-goal').innerHTML = "🚀 运行中...";
+            else alert("启动失败: " + res.message);
+        });
+    });
+
+    safeUI('btn-follower-on', el => el.onclick = () => {
+        toggleFollowerSrv.callService(new ROSLIB.ServiceRequest({ enable: true }), res => {
+            if (res.success) el.innerHTML = "✅ 随行中...";
+            else alert("无法开启: " + res.message);
+        });
+    });
+
+    safeUI('btn-follower-off', el => el.onclick = () => {
+        toggleFollowerSrv.callService(new ROSLIB.ServiceRequest({ enable: false }), res => {
+            if (res.success) {
+                document.getElementById('btn-follower-on').innerHTML = "✅ 开启随行";
+                alert("智能随行已关闭。");
+            }
+            else alert("关闭失败: " + res.message);
+        });
     });
 
     safeUI('btn-patrol-clear', el => el.onclick = () => {
