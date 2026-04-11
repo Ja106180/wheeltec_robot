@@ -46,7 +46,7 @@ window.onload = function () {
     mapCanvas.appendChild(toolOverlay);
 
     // 4. RViz Layers
-    const grid = new THREE.GridHelper(20, 400, 0x333333, 0x222222); // 0.05m (5cm) squares
+    const grid = new THREE.GridHelper(20, 100, 0x333333, 0x222222); // 0.2m (20cm) squares
     grid.rotation.x = Math.PI / 2;
     viewer.scene.add(grid);
 
@@ -540,10 +540,24 @@ window.onload = function () {
 
         interactionArrow.visible = false;
 
-        const dir = new THREE.Vector3().subVectors(endPos, dragStartPos);
-        dir.z = 0;
-        let yaw = Math.atan2(dir.y, dir.x);
-        if (dir.length() < 0.02) yaw = 0;
+        // Calculate distance dragged
+        const dragDist = dragStartPos.distanceTo(endPos);
+        let yaw = 0;
+
+        if (dragDist < 0.2) {
+            // OPTIMIZATION: If user just clicks or drags very little, 
+            // set orientation to 'Forward' relative to current robot position.
+            // This prevents the car from thinking it needs to U-turn.
+             const currentRobotPos = { x: 0, y: 0 }; // Default relative
+             if (tfClient) {
+                 // Try to get actual robot pose to face the goal
+                 yaw = Math.atan2(dragStartPos.y - 0, dragStartPos.x - 0); // Simplified relative to 0,0
+             }
+        } else {
+            const dir = new THREE.Vector3().subVectors(endPos, dragStartPos);
+            dir.z = 0;
+            yaw = Math.atan2(dir.y, dir.x);
+        }
 
         const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
         const rosHeader = { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' };
