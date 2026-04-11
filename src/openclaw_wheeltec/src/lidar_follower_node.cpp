@@ -24,7 +24,7 @@ public:
         // Service
         toggle_srv_ = nh_.advertiseService("toggle", &LidarFollower::toggleCallback, this);
 
-        ROS_INFO("Lidar Follower Node Initialized. Target: %.2m, Max Range: %.2m", target_dist_, max_dist_);
+        ROS_INFO("Lidar Follower Node Initialized. Target: %.2f, Max Range: %.2f", target_dist_, max_dist_);
     }
 
 private:

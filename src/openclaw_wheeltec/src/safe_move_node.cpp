@@ -14,6 +14,7 @@
 #include <tf2_geometry_msgs/tf2_geometry_msgs.h>
 
 class SafeMoveNode {
+public:
     SafeMoveNode() : tf_listener_(tf_buffer_) {
         ros::NodeHandle nh;
         ros::NodeHandle pnh("~");
