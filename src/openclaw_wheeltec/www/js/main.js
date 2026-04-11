@@ -638,10 +638,10 @@ window.onload = function () {
     safeUI('btn-route-label', el => el.onclick = startRouteLabeling);
 
     function updateRouteList() {
-        listRoutesSrv.callService(new ROSLIB.ServiceRequest({}), res => {
+        new ROSLIB.Service({ ros: ros, name: '/map_manager/list_routes', serviceType: 'openclaw_wheeltec/ListRoutes' }).callService(new ROSLIB.ServiceRequest({}), (res) => {
             if (res.success) {
                 safeUI('select-routes', select => {
-                    select.innerHTML = '<option value="">-- 请选择 --</option>';
+                    select.innerHTML = '<option value="">-- 选择已有路线 --</option>';
                     res.routes.forEach(r => {
                         const opt = document.createElement('option');
                         opt.value = r; opt.innerText = r;
@@ -650,6 +650,20 @@ window.onload = function () {
                 });
             }
         });
+    }
+
+    function finalizeRoute() {
+        setTool('none');
+        labelingState = 'none';
+        const name = prompt("请输入此导航路线组的名称：", "route_" + new Date().getHours() + new Date().getMinutes());
+        if (name) {
+            saveRouteSrv.callService(new ROSLIB.ServiceRequest({ route_name: name, route_json: JSON.stringify(currentRouteData) }), (res) => {
+                alert(res.message);
+                if (res.success) {
+                    updateRouteList(); // Refresh list after saving
+                }
+            });
+        }
     }
 
     safeUI('btn-load-route', el => el.onclick = () => {
