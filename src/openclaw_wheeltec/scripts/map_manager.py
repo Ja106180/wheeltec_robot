@@ -81,26 +81,32 @@ class MapManager:
             rospy.logerr("Error during auto-load map: %s", str(e))
 
     def stop_process(self, process):
-        """Robustly stop a process with SIGINT, wait, and SIGKILL if necessary."""
+        """Robustly stop a process group with SIGINT, wait, and SIGKILL if necessary."""
         if process and process.poll() is None:
-            rospy.loginfo("Stopping process (PID: %d)...", process.pid)
+            pid = process.pid
+            rospy.loginfo("Stopping process group (PGID: %d)...", pid)
             try:
-                process.send_signal(signal.SIGINT)
+                # Send SIGINT to the entire process group
+                os.killpg(pid, signal.SIGINT)
+                
                 # Wait up to 5 seconds for it to exit
                 for _ in range(50):
                     if process.poll() is not None:
-                        rospy.loginfo("Process stopped cleanly.")
+                        rospy.loginfo("Process group stopped cleanly.")
                         return True
                     rospy.sleep(0.1)
                 
-                # If still alive, force kill
-                rospy.logwarn("Process still alive, sending SIGKILL.")
-                process.kill()
+                # If still alive, force kill the group
+                rospy.logwarn("Process group still alive, sending SIGKILL.")
+                os.killpg(pid, signal.SIGKILL)
                 process.wait()
                 return True
             except Exception as e:
-                rospy.logerr("Error stopping process: %s", str(e))
-        return False
+                rospy.logerr("Error stopping process group: %s", str(e))
+                # Fallback to single process kill
+                process.kill()
+                return False
+        return True
 
     def handle_list_maps(self, req):
         files = os.listdir(self.maps_dir)
@@ -134,8 +140,9 @@ class MapManager:
             pkg_path = rp.get_path('turn_on_wheeltec_robot')
             launch_path = os.path.join(pkg_path, 'launch', 'include', 'algorithm_gmapping.launch')
             
-            self.mapping_process = subprocess.Popen(["roslaunch", launch_path])
-            return TriggerResponse(success=True, message="Mapping started (gmapping).")
+            self.mapping_process = subprocess.Popen(["roslaunch", launch_path], preexec_fn=os.setpgrp)
+            rospy.loginfo("Mapping process Popen called. Returning response to client.")
+            return TriggerResponse(success=True, message="Mapping started (gmapping). Please wait 10s for the map to appear.")
         except Exception as e:
             return TriggerResponse(success=False, message=str(e))
 
