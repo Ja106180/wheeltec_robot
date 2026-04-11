@@ -354,6 +354,18 @@ window.onload = function () {
             return;
         }
 
+        // --- Priority: 1. Multi-point Patrol (Current tool) ---
+        if (currentTool === 'patrol_add') {
+            console.log(`[Patrol] Adding point at: ${dragStartPos.x.toFixed(3)}, ${dragStartPos.y.toFixed(3)}`);
+            patrolPoints.push({
+                x: dragStartPos.x, y: dragStartPos.y,
+                qx: q.x, qy: q.y, qz: q.z, qw: q.w
+            });
+            drawPatrolRoute();
+            return;
+        }
+
+        // --- Priority: 2. Clear Noise ---
         if (currentTool === 'clear_noise') {
             const mapSelect = document.getElementById('select-maps');
             const mapName = mapSelect ? mapSelect.value : null;
@@ -482,14 +494,6 @@ window.onload = function () {
         const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
         const rosHeader = { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' };
 
-        if (currentTool === 'patrol_add') {
-            patrolPoints.push({
-                x: dragStartPos.x, y: dragStartPos.y,
-                qx: q.x, qy: q.y, qz: q.z, qw: q.w
-            });
-            drawPatrolRoute();
-            return;
-        }
 
         if (currentTool === 'pose') {
             initialPoseTopic.publish(new ROSLIB.Message({
