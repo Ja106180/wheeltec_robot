@@ -12,10 +12,12 @@ public:
         nh_.param("target_dist", target_dist_, 0.9);
         nh_.param("max_dist", max_dist_, 3.5);
         nh_.param("angle_range", angle_range_, 0.785); // 45 degrees in radians
-        nh_.param("kp_lin", kp_lin_, 1.2);
-        nh_.param("kp_ang", kp_ang_, 2.2); // Responsive for Ackermann
+        nh_.param("kp_lin", kp_lin_, 1.5);
+        nh_.param("kp_ang", kp_ang_, 3.0); 
         nh_.param("max_speed", max_speed_, 0.8);
         nh_.param("max_angular_speed", max_angular_speed_, 1.5);
+        nh_.param("min_linear_speed", min_linear_speed_, 0.22); 
+        nh_.param("min_angular_speed", min_angular_speed_, 0.35);
 
         // Publishers & Subscribers
         scan_sub_ = nh_.subscribe("/scan", 1, &LidarFollower::scanCallback, this);
@@ -25,7 +27,7 @@ public:
         toggle_srv_ = nh_.advertiseService("toggle", &LidarFollower::toggleCallback, this);
 
         last_valid_time_ = ros::Time::now();
-        ROS_INFO("Lidar Follower Node Ready. Service: %s/toggle", nh_.getNamespace().c_str());
+        ROS_INFO("Lidar Follower Ready. Min Lin Speed: %.2f", min_linear_speed_);
     }
 
 private:
@@ -74,25 +76,32 @@ private:
             double dist_error = min_range - target_dist_;
             
             // Linear Velocity (P-Control)
-            // If distance is less than target, error is negative (move backward? No, we disabled reversing).
-            // But for following, we want to slow down as we get closer.
-            if (dist_error > 0.1) {
-                twist.linear.x = std::min(max_speed_, kp_lin_ * dist_error);
-            } else if (dist_error < -0.1) {
-                // Too close, stop or move back (if safe). User said no blind reversing, 
-                // but for follower, a tiny backup can be okay? No, let's keep it safe.
+            if (dist_error > 0.05) {
+                double cmd_x = std::min(max_speed_, kp_lin_ * dist_error);
+                // Overcome friction
+                if (cmd_x < min_linear_speed_) cmd_x = min_linear_speed_;
+                twist.linear.x = cmd_x;
+            } else if (dist_error < -0.15) {
+                // Too close, stop
                 twist.linear.x = 0.0; 
             } else {
                 twist.linear.x = 0.0;
             }
 
             // Angular Velocity (Heading Control)
-            twist.angular.z = std::max(-max_angular_speed_, std::min(max_angular_speed_, kp_ang_ * target_angle));
+            if (std::abs(target_angle) > 0.05) {
+                double cmd_z = kp_ang_ * target_angle;
+                // Overcome friction for steering
+                if (std::abs(cmd_z) < min_angular_speed_) {
+                    cmd_z = (cmd_z > 0) ? min_angular_speed_ : -min_angular_speed_;
+                }
+                twist.angular.z = std::max(-max_angular_speed_, std::min(max_angular_speed_, cmd_z));
+            }
             
             last_valid_time_ = ros::Time::now();
         } else {
             // Target lost
-            if ((ros::Time::now() - last_valid_time_).toSec() > 0.5) {
+            if ((ros::Time::now() - last_valid_time_).toSec() > 0.8) {
                 stopRobot();
                 return;
             }
@@ -123,6 +132,8 @@ private:
     double kp_ang_;
     double max_speed_;
     double max_angular_speed_;
+    double min_linear_speed_;
+    double min_angular_speed_;
 };
 
 int main(int argc, char** argv) {

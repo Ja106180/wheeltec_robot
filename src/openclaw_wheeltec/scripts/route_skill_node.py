@@ -44,7 +44,10 @@ class RouteSkillNode:
         except Exception as e:
             return ExecuteGoalResponse(success=False, message="Failed to read route file: " + str(e))
 
-        # 2. Find the goal in the list
+        # 2. Find the goal in the list (Case-insensitive)
+        available_goals = [g.get('name', '').lower() for g in route_data.get('goals', [])]
+        rospy.loginfo("Available goals in current route: %s", str(available_goals))
+
         target_goal = None
         for g in route_data.get('goals', []):
             if g.get('name', '').lower() == goal_id:
@@ -52,7 +55,7 @@ class RouteSkillNode:
                 break
         
         if not target_goal:
-            return ExecuteGoalResponse(success=False, message="Goal '{}' not found in current route.".format(goal_id))
+            return ExecuteGoalResponse(success=False, message="Goal '{}' not found. Available: {}".format(goal_id, ", ".join(available_goals)))
 
         # 3. Execute Waypoints then Final Goal
         rospy.loginfo("Executing route for goal %s...", goal_id.upper())
