@@ -573,6 +573,11 @@ window.onload = function () {
         }
     }
 
+    safeUI('btn-pose-estimate', el => el.onclick = () => setTool('pose'));
+    safeUI('btn-nav-goal', el => el.onclick = () => setTool('goal'));
+    safeUI('btn-clear-noise', el => el.onclick = () => setTool('clear_noise'));
+    safeUI('btn-patrol-add', el => el.onclick = () => setTool('patrol_add'));
+
     safeUI('btn-route-label', el => el.onclick = startRouteLabeling);
 
     function finalizeRoute() {
