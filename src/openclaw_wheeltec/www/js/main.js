@@ -345,20 +345,21 @@ window.onload = function () {
             return;
         }
 
-        interactionArrow.position.copy(dragStartPos);
-        interactionArrow.setDirection(new THREE.Vector3(1, 0, 0));
-        interactionArrow.setLength(0.6);
-        if (interactionArrow.line && interactionArrow.line.material) interactionArrow.line.material.color.setHex(0x00ff00);
-        if (interactionArrow.cone && interactionArrow.cone.material) interactionArrow.cone.material.color.setHex(0x00ff00);
-        
-        if (currentTool === 'route_label') {
-            if (labelingState === 'goal') {
-                interactionArrow.visible = true; // Show arrow for orientation of GOAL
-            } else {
-                interactionArrow.visible = false; // No orientation for waypoints
-            }
+        // --- Priority: 0. Simple tools should not always show arrow ---
+        if (currentTool === 'patrol_add') {
+            interactionArrow.visible = false;
         } else {
-            interactionArrow.visible = true;
+            interactionArrow.position.copy(dragStartPos);
+            interactionArrow.setDirection(new THREE.Vector3(1, 0, 0));
+            interactionArrow.setLength(0.6);
+            if (interactionArrow.line && interactionArrow.line.material) interactionArrow.line.material.color.setHex(0x00ff00);
+            if (interactionArrow.cone && interactionArrow.cone.material) interactionArrow.cone.material.color.setHex(0x00ff00);
+            
+            if (currentTool === 'route_label') {
+                interactionArrow.visible = (labelingState === 'goal');
+            } else {
+                interactionArrow.visible = true;
+            }
         }
     });
 
@@ -405,13 +406,14 @@ window.onload = function () {
 
         // --- Priority: 1. Multi-point Patrol (Current tool) ---
         if (currentTool === 'patrol_add') {
-            console.log(`[Patrol] Adding point at: ${dragStartPos.x.toFixed(3)}, ${dragStartPos.y.toFixed(3)}`);
+            // For simple patrol, we don't care about the final yaw, just the point
+            console.log(`[Patrol] Point dropped: ${dragStartPos.x.toFixed(3)}, ${dragStartPos.y.toFixed(3)}`);
             patrolPoints.push({
                 x: dragStartPos.x, y: dragStartPos.y,
-                qx: q.x, qy: q.y, qz: q.z, qw: q.w
+                qx: 0, qy: 0, qz: 0, qw: 1 // Simple orientation
             });
             drawPatrolRoute();
-            return;
+            return; // Stay in the tool for continuous marking
         }
 
         // --- Priority: 2. Clear Noise ---
