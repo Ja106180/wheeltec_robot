@@ -46,6 +46,9 @@
     <param name="kp_ang"      value="2.2" />
   </node>
 
+  <!-- 5.2. Route Skill Execution Node (A/B/C Navigation) -->
+  <node pkg="openclaw_wheeltec" type="route_skill_node.py" name="route_skill_node" output="screen" />
+
   <!-- 6. Web Dashboard Core -->
   <group if="$(arg web_ui)">
     <!-- Bridge for web-to-ROS communication -->

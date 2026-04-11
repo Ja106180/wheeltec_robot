@@ -181,6 +181,31 @@ window.onload = function () {
     const executeGoalSrv = new ROSLIB.Service({ ros: ros, name: '/route_skill_node/execute_goal', serviceType: 'openclaw_wheeltec/ExecuteGoal' });
     const toggleFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/lidar_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
 
+    // Helper to create 3D text sprites
+    function makeTextSprite(message, parameters) {
+        if (parameters === undefined) parameters = {};
+        const fontface = parameters.hasOwnProperty("fontface") ? parameters["fontface"] : "Arial";
+        const fontsize = parameters.hasOwnProperty("fontsize") ? parameters["fontsize"] : 32;
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d');
+        context.font = "Bold " + fontsize + "px " + fontface;
+        const metrics = context.measureText(message);
+        const textWidth = metrics.width;
+        
+        canvas.width = textWidth + 10;
+        canvas.height = fontsize + 10;
+        context.font = "Bold " + fontsize + "px " + fontface;
+        context.fillStyle = "rgba(0, 255, 204, 1.0)"; // OpenClaw Cyan
+        context.fillText(message, 5, fontsize);
+        
+        const texture = new THREE.Texture(canvas);
+        texture.needsUpdate = true;
+        const spriteMaterial = new THREE.SpriteMaterial({ map: texture });
+        const sprite = new THREE.Sprite(spriteMaterial);
+        sprite.scale.set(0.5, 0.25, 1);
+        return sprite;
+    }
+
     function drawRouteVisuals() {
         while(routeVisualGroup.children.length > 0) routeVisualGroup.remove(routeVisualGroup.children[0]);
         if (!currentRouteData.goals.length) return;
@@ -192,21 +217,35 @@ window.onload = function () {
 
         currentRouteData.goals.forEach((g, gIdx) => {
             const positions = [];
+            const goalLetter = g.name.toUpperCase();
+
             // Add waypoints
             g.waypoints.forEach((wp, wIdx) => {
                 const mesh = new THREE.Mesh(sphereGeo, wpMat);
                 mesh.position.set(wp.x, wp.y, 0.05);
                 routeVisualGroup.add(mesh);
                 positions.push(wp.x, wp.y, 0.05);
+
+                // Add Waypoint Number Label (e.g. "1")
+                const label = makeTextSprite((wIdx+1).toString(), { fontsize: 24 });
+                label.position.set(wp.x, wp.y, 0.25);
+                label.scale.set(0.3, 0.15, 1);
+                routeVisualGroup.add(label);
             });
+
             // Add goal
             const gMesh = new THREE.Mesh(sphereGeo, goalMat);
             gMesh.position.set(g.pose.x, g.pose.y, 0.05);
             routeVisualGroup.add(gMesh);
             positions.push(g.pose.x, g.pose.y, 0.05);
 
+            // Add Goal Letter Label (e.g. "A")
+            const gLabel = makeTextSprite(goalLetter, { fontsize: 40 });
+            gLabel.position.set(g.pose.x, g.pose.y, 0.35);
+            routeVisualGroup.add(gLabel);
+
             // Create line sequence
-            if (positions.length > 3) { // 3 coordinates per point
+            if (positions.length > 3) {
                 const geo = new THREE.BufferGeometry();
                 const posArray = new Float32Array(positions);
                 if (geo.setAttribute) geo.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
