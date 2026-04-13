@@ -49,9 +49,15 @@
   <!-- 5.1.1. Depth Follower Node (C++ Mode) -->
   <node pkg="openclaw_wheeltec" type="depth_follower_node" name="depth_follower" output="screen">
     <param name="target_dist" value="1.0" />
-    <param name="max_dist"    value="3.0" />
+    <param name="max_dist"    value="2.0" />
     <param name="kp_lin"      value="1.5" />
     <param name="kp_ang"      value="2.0" />
+  </node>
+
+  <!-- 5.1.2. Obstacle Stop Node (C++ Mode) -->
+  <node pkg="openclaw_wheeltec" type="obstacle_stop_node" name="obstacle_stop" output="screen">
+    <param name="stop_dist"     value="0.6" />
+    <param name="advance_speed" value="0.2" />
   </node>
 
   <!-- 5.2. Route Skill Execution Node (A/B/C Navigation) -->

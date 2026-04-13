@@ -184,6 +184,7 @@ window.onload = function () {
     const executeGoalSrv = new ROSLIB.Service({ ros: ros, name: '/route_skill_node/execute_goal', serviceType: 'openclaw_wheeltec/ExecuteGoal' });
     const toggleFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/lidar_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
     const toggleDepthFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/depth_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
+    const toggleAutoMoveSrv = new ROSLIB.Service({ ros: ros, name: '/obstacle_stop/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
 
     // Helper to create 3D text sprites
     function makeTextSprite(message, parameters) {
@@ -732,6 +733,23 @@ window.onload = function () {
             if (res.success) {
                 document.getElementById('btn-depth-follower-on').innerHTML = "✅ 开启随行";
                 alert("智能深度随行已关闭。");
+            }
+            else alert("关闭失败: " + res.message);
+        });
+    });
+
+    safeUI('btn-auto-move-on', el => el.onclick = () => {
+        toggleAutoMoveSrv.callService(new ROSLIB.ServiceRequest({ enable: true }), res => {
+            if (res.success) el.innerHTML = "🚀 前进中...";
+            else alert("无法开启: " + res.message);
+        });
+    });
+
+    safeUI('btn-auto-move-off', el => el.onclick = () => {
+        toggleAutoMoveSrv.callService(new ROSLIB.ServiceRequest({ enable: false }), res => {
+            if (res.success) {
+                document.getElementById('btn-auto-move-on').innerHTML = "🚀 启动前进";
+                alert("自动前进功能已关闭。");
             }
             else alert("关闭失败: " + res.message);
         });

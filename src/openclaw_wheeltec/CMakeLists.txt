@@ -78,6 +78,10 @@ add_executable(depth_follower_node src/depth_follower_node.cpp)
 target_link_libraries(depth_follower_node ${catkin_LIBRARIES})
 add_dependencies(depth_follower_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
+add_executable(obstacle_stop_node src/obstacle_stop_node.cpp)
+target_link_libraries(obstacle_stop_node ${catkin_LIBRARIES})
+add_dependencies(obstacle_stop_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
 
 catkin_install_python(PROGRAMS
   scripts/robot_beacon.py
