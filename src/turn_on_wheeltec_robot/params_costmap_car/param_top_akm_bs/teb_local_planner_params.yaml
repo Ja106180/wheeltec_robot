@@ -17,8 +17,8 @@ TebLocalPlannerROS:
   cmd_angle_instead_rotvel: False
 
   # Goal Tolerance
-  xy_goal_tolerance: 0.35  
-  yaw_goal_tolerance: 0.25 
+  xy_goal_tolerance: 0.45  
+  yaw_goal_tolerance: 0.35 
   free_goal_vel: True    
 
   # Obstacle & Inflation weights
