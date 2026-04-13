@@ -13,17 +13,17 @@ TebLocalPlannerROS:
   acc_lim_theta: 0.55  
 
   #阿克曼小车参数
-  min_turning_radius: 0.8 # 降低转弯半径，契合小车实际机动性，减少绕弯
+  min_turning_radius: 0.5 # 进一步降低转弯半径，允许更窄的调头空间
   wheelbase: 0.590 
   cmd_angle_instead_rotvel: False
 
   #代价权重与优化参数
   global_plan_overwrite_orientation: True
-  weight_kinematics_forward_drive: 2000.0 # 极高权重偏向前进，彻底消除“原地调头”
-  weight_kinematics_turning_radius: 10.0 # 增加转弯约束权重
+  weight_kinematics_forward_drive: 1000.0 # 适度降低权重，允许必要时的倒车调整
+  weight_kinematics_turning_radius: 1.0 # 降低约束权重，增加灵活性
   weight_optimaltime: 1.0
-  weight_obstacle: 100.0
-  weight_inflation: 100.0 # 恢复正常避障权重，防止在狭窄处卡死
+  weight_obstacle: 50.0 # 降低障碍物权重，减少对单个噪点鬼影的过度反应
+  weight_inflation: 30.0 # 显著降低膨胀权重，机器人更敢于通过窄道
 
   #用于局部路径规划的机器人外形
   footprint_model:    

@@ -30,7 +30,7 @@ inflation_layer:
   #是否开启膨胀层
   enabled: true 
   #代价地图数值随与障碍物距离下降的比值，越大会导致路径规划越靠近障碍物
-  cost_scaling_factor: 5.0 
+  cost_scaling_factor: 10.0 
   # 机器人膨胀半径
-  # 调整为0.7m，既能产生“走中间”的倾向，又不会堵死1m宽的窄门
-  inflation_radius: 0.7
+  # 调整为0.45m，适应0.57m身宽，确保能通过1m左右的窄门
+  inflation_radius: 0.45
