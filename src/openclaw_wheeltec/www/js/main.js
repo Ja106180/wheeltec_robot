@@ -183,6 +183,7 @@ window.onload = function () {
     const deleteRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/delete_route', serviceType: 'openclaw_wheeltec/DeleteRoute' });
     const executeGoalSrv = new ROSLIB.Service({ ros: ros, name: '/route_skill_node/execute_goal', serviceType: 'openclaw_wheeltec/ExecuteGoal' });
     const toggleFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/lidar_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
+    const toggleDepthFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/depth_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
 
     // Helper to create 3D text sprites
     function makeTextSprite(message, parameters) {
@@ -713,7 +714,24 @@ window.onload = function () {
         toggleFollowerSrv.callService(new ROSLIB.ServiceRequest({ enable: false }), res => {
             if (res.success) {
                 document.getElementById('btn-follower-on').innerHTML = "✅ 开启随行";
-                alert("智能随行已关闭。");
+                alert("智能激光随行已关闭。");
+            }
+            else alert("关闭失败: " + res.message);
+        });
+    });
+
+    safeUI('btn-depth-follower-on', el => el.onclick = () => {
+        toggleDepthFollowerSrv.callService(new ROSLIB.ServiceRequest({ enable: true }), res => {
+            if (res.success) el.innerHTML = "✅ 随行中...";
+            else alert("无法开启: " + res.message);
+        });
+    });
+
+    safeUI('btn-depth-follower-off', el => el.onclick = () => {
+        toggleDepthFollowerSrv.callService(new ROSLIB.ServiceRequest({ enable: false }), res => {
+            if (res.success) {
+                document.getElementById('btn-depth-follower-on').innerHTML = "✅ 开启随行";
+                alert("智能深度随行已关闭。");
             }
             else alert("关闭失败: " + res.message);
         });

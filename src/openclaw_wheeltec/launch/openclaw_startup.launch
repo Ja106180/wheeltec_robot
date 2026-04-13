@@ -46,6 +46,14 @@
     <param name="kp_ang"      value="2.2" />
   </node>
 
+  <!-- 5.1.1. Depth Follower Node (C++ Mode) -->
+  <node pkg="openclaw_wheeltec" type="depth_follower_node" name="depth_follower" output="screen">
+    <param name="target_dist" value="1.0" />
+    <param name="max_dist"    value="3.0" />
+    <param name="kp_lin"      value="1.5" />
+    <param name="kp_ang"      value="2.0" />
+  </node>
+
   <!-- 5.2. Route Skill Execution Node (A/B/C Navigation) -->
   <node pkg="openclaw_wheeltec" type="route_skill_node.py" name="route_skill_node" output="screen" />
 

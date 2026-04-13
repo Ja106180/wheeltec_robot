@@ -18,6 +18,8 @@ find_package(catkin REQUIRED COMPONENTS
   nav_msgs
   actionlib
   move_base_msgs
+  cv_bridge
+  image_transport
 )
 
 # Find jsoncpp for service response formatting
@@ -47,7 +49,7 @@ generate_messages(
 )
 
 catkin_package(
-  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime laser_geometry tf tf2 tf2_ros tf2_sensor_msgs tf2_geometry_msgs nav_msgs actionlib move_base_msgs
+  CATKIN_DEPENDS geometry_msgs roscpp rospy sensor_msgs std_msgs std_srvs message_runtime laser_geometry tf tf2 tf2_ros tf2_sensor_msgs tf2_geometry_msgs nav_msgs actionlib move_base_msgs cv_bridge image_transport
 )
 
 include_directories(
@@ -71,6 +73,10 @@ add_dependencies(route_skill_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_E
 add_executable(lidar_follower_node src/lidar_follower_node.cpp)
 target_link_libraries(lidar_follower_node ${catkin_LIBRARIES})
 add_dependencies(lidar_follower_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
+
+add_executable(depth_follower_node src/depth_follower_node.cpp)
+target_link_libraries(depth_follower_node ${catkin_LIBRARIES})
+add_dependencies(depth_follower_node ${${PROJECT_NAME}_EXPORTED_TARGETS} ${catkin_EXPORTED_TARGETS})
 
 
 catkin_install_python(PROGRAMS
