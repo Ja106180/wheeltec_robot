@@ -777,12 +777,17 @@ window.onload = function () {
         }));
     });
 
-    // 6. Dual Joystick (Ackermann style)
+    // 6. Dual Joystick & Keyboard Control (Ackermann style)
     const cmdVelTopic = new ROSLIB.Topic({ ros: ros, name: '/cmd_vel', messageType: 'geometry_msgs/Twist' });
     let moveVel = { x: 0, y: 0, r: 0 };
     let activeJoysticks = 0;
     const inputL = document.getElementById('input-linear');
     const inputA = document.getElementById('input-angular');
+
+    // 键盘控制状态
+    const keysPressed = {};
+    window.addEventListener('keydown', (e) => { keysPressed[e.key.toLowerCase()] = true; });
+    window.addEventListener('keyup', (e) => { keysPressed[e.key.toLowerCase()] = false; });
 
     // Left joystick: ONLY forward/backward
     try {
@@ -798,7 +803,7 @@ window.onload = function () {
                 moveVel.y = 0; // Explicitly zero for Ackermann
             });
             managerL.on('start', () => activeJoysticks++);
-            managerL.on('end', () => { activeJoysticks--; moveVel.x = 0; moveVel.y = 0; if (activeJoysticks <= 0) sendStop(); });
+            managerL.on('end', () => { activeJoysticks--; moveVel.x = 0; moveVel.y = 0; });
         }
         // Right joystick: ONLY left/right rotation
         const rZone = document.getElementById('joystick-right');
@@ -811,17 +816,42 @@ window.onload = function () {
                 moveVel.r = -vectorX * max;
             });
             managerR.on('start', () => activeJoysticks++);
-            managerR.on('end', () => { activeJoysticks--; moveVel.r = 0; if (activeJoysticks <= 0) sendStop(); });
+            managerR.on('end', () => { activeJoysticks--; moveVel.r = 0; });
         }
     } catch(e) { console.error(e); }
 
     function sendStop() { cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: 0, y: 0, z: 0 }, angular: { x: 0, y: 0, z: 0 } })); }
-    setInterval(() => { 
-        if (activeJoysticks > 0) {
-            let actual_r = moveVel.r;
+    
+    let isMoving = false;
+    setInterval(() => {
+        let kbX = 0, kbR = 0;
+        // 只有当焦点不在输入框时才响应键盘
+        if (document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+            const maxL = (inputL ? parseFloat(inputL.value) : 0.2) || 0.2;
+            const maxA = (inputA ? parseFloat(inputA.value) : 1.0) || 1.0;
+            if (keysPressed['w'] || keysPressed['arrowup']) kbX += maxL;
+            if (keysPressed['s'] || keysPressed['arrowdown']) kbX -= maxL;
+            if (keysPressed['a'] || keysPressed['arrowleft']) kbR += maxA;
+            if (keysPressed['d'] || keysPressed['arrowright']) kbR -= maxA;
+        }
+
+        const currentMoving = (activeJoysticks > 0 || kbX !== 0 || kbR !== 0);
+
+        if (currentMoving) {
+            const finalX = moveVel.x + kbX;
+            let finalR = moveVel.r + kbR;
+
             // 对于阿克曼倒车，反转角速度使得打方向盘的方向符合直觉
-            if (moveVel.x < 0) actual_r = -actual_r;
-            cmdVelTopic.publish(new ROSLIB.Message({ linear: { x: moveVel.x, y: moveVel.y, z: 0 }, angular: { x: 0, y: 0, z: actual_r } })); 
+            if (finalX < 0) finalR = -finalR;
+
+            cmdVelTopic.publish(new ROSLIB.Message({
+                linear: { x: finalX, y: 0, z: 0 },
+                angular: { x: 0, y: 0, z: finalR }
+            }));
+            isMoving = true;
+        } else if (isMoving) {
+            sendStop();
+            isMoving = false;
         }
     }, 50);
 
