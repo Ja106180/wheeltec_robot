@@ -116,7 +116,7 @@ class RouteSkillNode:
                     if self.current_pose:
                         dist = math.sqrt((self.current_pose.position.x - p_data['x'])**2 + 
                                          (self.current_pose.position.y - p_data['y'])**2)
-                        if dist < 0.65: # Glide Threshold increased to 65cm for smoother TEB handover
+                        if dist < 0.55: # Glide Threshold optimized for high-speed (0.45m/s) fluid handover
                             rospy.loginfo("Waypoint %d within range (%.2fm). Gliding to next point...", i+1, dist)
                             break
                     rate.sleep()
