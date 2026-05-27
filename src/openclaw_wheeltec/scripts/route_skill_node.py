@@ -68,6 +68,24 @@ class RouteSkillNode:
             is_final = step['is_final']
             label = "Final Goal" if is_final else "Waypoint {}".format(i+1)
             
+            # Determine Target Orientation
+            qx = p_data.get('qx', 0.0)
+            qy = p_data.get('qy', 0.0)
+            qz = p_data.get('qz', 0.0)
+            qw = p_data.get('qw', 1.0)
+            
+            # If it's a waypoint and no explicit orientation is provided (often the case for web points)
+            # we calculate a tangent orientation pointing towards the NEXT point for seamless tracking
+            has_explicit_orientation = 'qw' in p_data or 'qz' in p_data
+            if not is_final and not has_explicit_orientation and i + 1 < total:
+                next_p = pose_sequence[i+1]['data']
+                dx = next_p['x'] - p_data['x']
+                dy = next_p['y'] - p_data['y']
+                yaw = math.atan2(dy, dx)
+                qz = math.sin(yaw / 2.0)
+                qw = math.cos(yaw / 2.0)
+                rospy.loginfo("[%d/%d] Tangent orientation calculated: yaw=%.2f rad", i+1, total, yaw)
+
             rospy.loginfo("[%d/%d] Targeting %s...", i+1, total, label)
             
             goal = MoveBaseGoal()
@@ -75,10 +93,10 @@ class RouteSkillNode:
             goal.target_pose.header.stamp = rospy.Time.now()
             goal.target_pose.pose.position.x = p_data['x']
             goal.target_pose.pose.position.y = p_data['y']
-            goal.target_pose.pose.orientation.x = p_data.get('qx', 0)
-            goal.target_pose.pose.orientation.y = p_data.get('qy', 0)
-            goal.target_pose.pose.orientation.z = p_data.get('qz', 0)
-            goal.target_pose.pose.orientation.w = p_data.get('qw', 1)
+            goal.target_pose.pose.orientation.x = qx
+            goal.target_pose.pose.orientation.y = qy
+            goal.target_pose.pose.orientation.z = qz
+            goal.target_pose.pose.orientation.w = qw
 
             self.move_base.send_goal(goal)
 
@@ -89,7 +107,7 @@ class RouteSkillNode:
                     return ExecuteGoalResponse(success=False, message="Final arrival failed.")
             else:
                 # For intermediate waypoints, use 'Gliding' logic: 
-                # If we get within 0.5m, skip to the next without stopping.
+                # If we get within 0.65m, skip to the next to keep momentum without stopping.
                 rate = rospy.Rate(10)
                 while not rospy.is_shutdown():
                     if self.move_base.get_state() in [actionlib.GoalStatus.SUCCEEDED, actionlib.GoalStatus.ABORTED]:
@@ -98,7 +116,7 @@ class RouteSkillNode:
                     if self.current_pose:
                         dist = math.sqrt((self.current_pose.position.x - p_data['x'])**2 + 
                                          (self.current_pose.position.y - p_data['y'])**2)
-                        if dist < 0.55: # Glide Threshold: 55cm
+                        if dist < 0.65: # Glide Threshold increased to 65cm for smoother TEB handover
                             rospy.loginfo("Waypoint %d within range (%.2fm). Gliding to next point...", i+1, dist)
                             break
                     rate.sleep()
