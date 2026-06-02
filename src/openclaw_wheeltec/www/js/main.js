@@ -409,12 +409,24 @@ window.onload = function () {
 
         // --- Priority: 1. Multi-point Patrol (Current tool) ---
         if (currentTool === 'patrol_add') {
-            // For simple patrol, we don't care about the final yaw, just the point
             console.log(`[Patrol] Point dropped: ${dragStartPos.x.toFixed(3)}, ${dragStartPos.y.toFixed(3)}`);
-            patrolPoints.push({
-                x: dragStartPos.x, y: dragStartPos.y,
-                qx: 0, qy: 0, qz: 0, qw: 1 // Simple orientation
-            });
+            
+            let newPoint = { x: dragStartPos.x, y: dragStartPos.y, qx: 0, qy: 0, qz: 0, qw: 1 };
+            
+            if (patrolPoints.length > 0) {
+                // 让上一个点指向当前这一个新点
+                let prev = patrolPoints[patrolPoints.length - 1];
+                let dx = newPoint.x - prev.x;
+                let dy = newPoint.y - prev.y;
+                let yaw = Math.atan2(dy, dx);
+                let q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), yaw);
+                prev.qx = q.x; prev.qy = q.y; prev.qz = q.z; prev.qw = q.w;
+                
+                // 当前点默认延续上一段的朝向，防止最后一个点朝向突变
+                newPoint.qx = q.x; newPoint.qy = q.y; newPoint.qz = q.z; newPoint.qw = q.w;
+            }
+            
+            patrolPoints.push(newPoint);
             drawPatrolRoute();
             return; // Stay in the tool for continuous marking
         }
@@ -511,7 +523,7 @@ window.onload = function () {
                     'p-finish': () => { currentRouteData.goals.push(currentGoal); currentGoal = null; finalizeRoute(); }
                 });
             } else if (labelingState === 'waypoint') {
-                currentGoal.waypoints.push({ x: dragStartPos.x, y: dragStartPos.y, z: 0, qx: 0, qy: 0, qz: 0, qw: 1 });
+                currentGoal.waypoints.push({ x: dragStartPos.x, y: dragStartPos.y, z: 0 }); // 不传朝向，由Python端自动计算切线
                 drawRouteVisuals();
                 const wpIdx = currentGoal.waypoints.length;
                 showPrompt(`<h3>✨ 辅助点 ${wpIdx} 已添加</h3><p>您想继续为 ${currentGoal.name.toUpperCase()} 添加辅助点，还是结束？</p>
