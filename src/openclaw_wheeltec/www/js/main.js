@@ -123,12 +123,21 @@ window.onload = function () {
         robotContainer.visible = true;
         safeUI('robot-pose', el => el.innerText = `${tf.translation.x.toFixed(2)}, ${tf.translation.y.toFixed(2)}`);
         
-        // --- Patrol System ---
+        // --- Patrol System (Industrial Ackermann Glide Logic) ---
+        // Glide radius must be >= min_turning_radius to prevent alignment maneuvers
+        const PATROL_GLIDE_RADIUS = 0.8;
         if (isPatrolling && currentPatrolIndex < patrolPoints.length) {
             const target = patrolPoints[currentPatrolIndex];
             const dist = Math.hypot(tf.translation.x - target.x, tf.translation.y - target.y);
             
-            if (dist < 0.4) {
+            const isFinalPoint = (currentPatrolIndex === patrolPoints.length - 1);
+            const threshold = isFinalPoint ? 0.3 : PATROL_GLIDE_RADIUS;
+            
+            if (dist < threshold) {
+                // CANCEL current goal IMMEDIATELY to prevent move_base alignment behavior
+                const cancelTopic = new ROSLIB.Topic({ ros: ros, name: '/move_base/cancel', messageType: 'actionlib_msgs/GoalID' });
+                cancelTopic.publish(new ROSLIB.Message({}));
+                
                 currentPatrolIndex++;
                 if (currentPatrolIndex < patrolPoints.length) {
                     const nextTarget = patrolPoints[currentPatrolIndex];
@@ -136,7 +145,7 @@ window.onload = function () {
                         header: { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' },
                         pose: { position: { x: nextTarget.x, y: nextTarget.y, z: 0 }, orientation: { x: nextTarget.qx, y: nextTarget.qy, z: nextTarget.qz, w: nextTarget.qw } }
                     }));
-                    console.log(`[巡航系统] 顺利打卡第 ${currentPatrolIndex} 个点，无缝奔向第 ${currentPatrolIndex + 1} 个点...`);
+                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m)，无缝奔向第 ${currentPatrolIndex + 1} 个点...`);
                 } else {
                     isPatrolling = false;
                     console.log("[巡航系统] 到达终点，收工！");

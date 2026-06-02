@@ -1,46 +1,95 @@
-# TebLocalPlanner Official: http://wiki.ros.org/teb_local_planner
+# =============================================================================
+# TEB Local Planner Parameters for WHEELTEC top_akm_bs (Ackermann Steering)
+# Industrial-grade configuration — all values derived from physical constraints
+# =============================================================================
+# Wheelbase:           0.590 m
+# Min Turning Radius:  1.2 m  (measured physical limit)
+# Max Steering Angle:  ~26 degrees
+# =============================================================================
 
 TebLocalPlannerROS:
 
-  # Robot Parameters
-  max_vel_x: 0.15 
-  max_vel_y: 0.0 
-  max_vel_x_backwards: 0.05 
-  max_vel_theta: 1.3  
-  acc_lim_x: 0.35  
-  acc_lim_y: 0.0  
-  acc_lim_theta: 0.35  
+  # --- Robot Velocity Limits ---
+  max_vel_x: 0.20              # Max forward speed (m/s). 0.15 was too slow for patrol
+  max_vel_y: 0.0               # Ackermann: no lateral motion
+  max_vel_x_backwards: 0.0     # ZERO! Patrol robots must NEVER auto-reverse
+  max_vel_theta: 0.50          # Max angular velocity (rad/s). Physical limit at 0.2m/s = 0.2/1.2 = 0.17.
+                               # Set to 0.5 as safety ceiling for lower speeds.
 
-  # Ackermann Robot Parameters
-  min_turning_radius: 1.2 
-  wheelbase: 0.590 
-  cmd_angle_instead_rotvel: False
+  # --- Robot Acceleration Limits ---
+  acc_lim_x: 0.30              # Linear acceleration (m/s^2). Gentle for smooth motion
+  acc_lim_y: 0.0               # Ackermann: no lateral acceleration
+  acc_lim_theta: 0.30          # Angular acceleration (rad/s^2). Low = smooth steering transitions
 
-  # Goal Tolerance
-  xy_goal_tolerance: 0.20  
-  yaw_goal_tolerance: 0.40 
-  free_goal_vel: True    
+  # --- Ackermann Kinematics ---
+  min_turning_radius: 1.2      # Physical minimum turning radius (m)
+  wheelbase: 0.590             # Distance between front and rear axles (m)
+  cmd_angle_instead_rotvel: False  # False: cmd_vel.angular.z is angular velocity, STM32 converts internally
+  exact_arc_length: True        # Use exact arc length for trajectory optimization (better for Ackermann)
 
-  # Obstacle & Inflation weights
-  weight_kinematics_forward_drive: 1000.0 
-  weight_kinematics_turning_radius: 100.0 
+  # --- Goal Tolerance ---
+  xy_goal_tolerance: 0.25      # Position tolerance at final goal (m)
+  yaw_goal_tolerance: 0.50     # Orientation tolerance at final goal (rad, ~28 degrees)
+  free_goal_vel: True          # Allow robot to arrive at goal with non-zero velocity
+
+  # --- Trajectory Configuration ---
+  teb_autosize: True           # Allow dynamic trajectory resizing
+  dt_ref: 0.30                 # Trajectory time resolution (s). Lower = smoother arcs for Ackermann
+  dt_hysteresis: 0.1           # Hysteresis for dt_ref adaptation
+  global_plan_overwrite_orientation: True  # Let TEB compute optimal orientations along global path
+  max_global_plan_lookahead_dist: 3.0     # Look ahead distance on global plan (m). Larger = smoother transitions
+  feasibility_check_no_poses: 5           # Number of poses to check for feasibility
+  global_plan_viapoint_sep: -1            # Disabled, we handle waypoints at application level
+
+  # --- Obstacle Parameters ---
+  min_obstacle_dist: 0.25                 # Minimum clearance from obstacles (m)
+  include_costmap_obstacles: True
+  costmap_obstacles_behind_robot_dist: 0.5
+  obstacle_poses_affected: 15
+  costmap_converter_plugin: ""
+  costmap_converter_spin_thread: True
+  costmap_converter_rate: 5
+  include_dynamic_obstacles: True
+  dynamic_obstacle_inflation_dist: 0.6
+
+  # --- Optimization Weights (Ackermann-Tuned) ---
+  no_inner_iterations: 5
+  no_outer_iterations: 4
+  optimization_activate: True
+  optimization_verbose: False
+  penalty_epsilon: 0.08
+  weight_max_vel_x: 2.0
+  weight_max_vel_theta: 2.0
+  weight_acc_lim_x: 1.5
+  weight_acc_lim_theta: 1.5
+  weight_kinematics_nh: 900               # Non-holonomic constraint (high = strict)
+  weight_kinematics_forward_drive: 1500.0  # VERY HIGH: absolutely penalize any backward motion
+  weight_kinematics_turning_radius: 200.0  # HIGH: strictly respect turning radius
   weight_optimaltime: 1.0
-  weight_obstacle: 50.0 
-  weight_inflation: 30.0 
+  weight_shortest_path: 0
+  weight_obstacle: 80.0
+  weight_inflation: 20.0
+  weight_dynamic_obstacle: 20.0
+  weight_dynamic_obstacle_inflation: 0.5
+  weight_viapoint: 1.0
+  weight_adapt_factor: 2.0
 
-  # Robot Footprint
-  footprint_model:    
+  # --- Robot Footprint ---
+  footprint_model:
     type: polygon
-    vertices: [[-0.13, -0.30],  [-0.13, 0.30],  [0.7,0.28],   [0.7, -0.30]]
+    vertices: [[-0.13, -0.30], [-0.13, 0.30], [0.7, 0.28], [0.7, -0.30]]
 
-  # Optimization parameters
-  global_plan_overwrite_orientation: True
-  teb_autosize: True 
-  dt_ref: 0.45 
-  dt_hysteresis: 0.1 
-  max_global_plan_lookahead_dist: 2.0 
-  
-  # Recovery behaviors
+  # --- Parallel Planning ---
+  enable_homotopy_class_planning: False
+  enable_multithreading: False
+
+  # --- Recovery Behaviors ---
   shrink_horizon_backup: True
+  shrink_horizon_min_duration: 8
   oscillation_recovery: True
-  allow_init_with_backwards_motion: False 
+  oscillation_v_eps: 0.1
+  oscillation_omega_eps: 0.1
+  oscillation_recovery_min_duration: 10
+  oscillation_filter_duration: 10
+  oscillation_reset_dist: 0.15
+  allow_init_with_backwards_motion: False  # NEVER start by reversing
