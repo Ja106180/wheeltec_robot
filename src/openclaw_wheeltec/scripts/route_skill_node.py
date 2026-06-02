@@ -74,17 +74,21 @@ class RouteSkillNode:
             qz = p_data.get('qz', 0.0)
             qw = p_data.get('qw', 1.0)
             
-            # If it's a waypoint and no explicit orientation is provided (often the case for web points)
-            # we calculate a tangent orientation pointing towards the NEXT point for seamless tracking
-            has_explicit_orientation = 'qw' in p_data or 'qz' in p_data
-            if not is_final and not has_explicit_orientation and i + 1 < total:
-                next_p = pose_sequence[i+1]['data']
-                dx = next_p['x'] - p_data['x']
-                dy = next_p['y'] - p_data['y']
-                yaw = math.atan2(dy, dx)
-                qz = math.sin(yaw / 2.0)
-                qw = math.cos(yaw / 2.0)
-                rospy.loginfo("[%d/%d] Tangent orientation calculated: yaw=%.2f rad", i+1, total, yaw)
+            # For Ackermann cars, intermediate waypoints must not force a specific orientation,
+            # otherwise the planner will execute reversing/parallel parking maneuvers to align.
+            try:
+                from dynamic_reconfigure.srv import Reconfigure, ReconfigureRequest
+                from dynamic_reconfigure.msg import DoubleParameter
+                client = rospy.ServiceProxy('/move_base/TebLocalPlannerROS/set_parameters', Reconfigure)
+                req = ReconfigureRequest()
+                param = DoubleParameter()
+                param.name = "yaw_goal_tolerance"
+                param.value = 0.4 if is_final else 6.28
+                req.config.doubles.append(param)
+                client(req)
+                rospy.loginfo("Set yaw_goal_tolerance to %.2f for %s", param.value, label)
+            except Exception as e:
+                rospy.logwarn("Failed to set TEB yaw tolerance: %s", str(e))
 
             rospy.loginfo("[%d/%d] Targeting %s...", i+1, total, label)
             
