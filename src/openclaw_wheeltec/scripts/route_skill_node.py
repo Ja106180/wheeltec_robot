@@ -1,171 +1,112 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Industrial Ackermann Patrol Navigation Node (v3)
-=================================================
-Hybrid architecture:
-  - Intermediate waypoints: DIRECT cmd_vel control (pure pursuit heading controller)
-    * No move_base involvement = no orientation alignment = no reversing
-    * Simple P-controller: steer toward target, maintain forward speed
-    * Smooth curves, zero stopping, zero reversing
-  - Final goal: move_base for precise arrival with obstacle avoidance
-
-For WHEELTEC top_akm_bs Ackermann-steering robot.
+Ackermann Patrol Node v4 - Pure cmd_vel, NO move_base for any waypoint.
+All points use direct heading P-controller. Final point stops within tolerance.
 """
-
 import rospy
-import actionlib
 import json
 import math
 import tf
-from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
 from geometry_msgs.msg import Twist
-from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String as StringMsg
-from actionlib_msgs.msg import GoalID
 from openclaw_wheeltec.srv import ExecuteGoal, ExecuteGoalResponse
 
 
 def normalize_angle(a):
-    """Normalize angle to [-pi, pi]."""
-    while a > math.pi:
-        a -= 2.0 * math.pi
-    while a < -math.pi:
-        a += 2.0 * math.pi
+    while a > math.pi:  a -= 2.0 * math.pi
+    while a < -math.pi: a += 2.0 * math.pi
     return a
 
 
 class AckermannRouteNode(object):
-
     def __init__(self):
         rospy.init_node('route_skill_node')
 
-        # --- Patrol Parameters ---
-        self.cruise_speed = rospy.get_param('~cruise_speed', 0.18)
-        self.kp_angular = rospy.get_param('~kp_angular', 1.2)
-        self.max_angular = rospy.get_param('~max_angular', 0.35)
-        self.glide_radius = rospy.get_param('~glide_radius', 0.6)
-        self.obstacle_stop_dist = rospy.get_param('~obstacle_stop_dist', 0.45)
-        self.final_goal_timeout = rospy.get_param('~final_goal_timeout', 120.0)
+        self.cruise_speed    = rospy.get_param('~cruise_speed', 0.18)
+        self.min_turn_radius = rospy.get_param('~min_turn_radius', 1.2)
+        self.glide_radius    = rospy.get_param('~glide_radius', 0.5)
+        self.stop_radius     = rospy.get_param('~stop_radius', 0.25)
+        self.obstacle_dist   = rospy.get_param('~obstacle_stop_dist', 0.45)
+        self.kp              = rospy.get_param('~kp_angular', 2.0)
 
-        # --- State ---
         self.active_route_data = None
-        self.robot_x = 0.0
-        self.robot_y = 0.0
-        self.robot_yaw = 0.0
-        self.pose_valid = False
+        self.robot_x = self.robot_y = self.robot_yaw = 0.0
+        self.pose_ok = False
         self.obstacle_ahead = False
 
-        # --- TF Listener ---
         self.tf_listener = tf.TransformListener()
-
-        # --- Publishers ---
-        self.cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
-        self.cancel_pub = rospy.Publisher('/move_base/cancel', GoalID, queue_size=1)
-
-        # --- Subscribers ---
+        self.cmd_pub  = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
         self.route_sub = rospy.Subscriber('/openclaw/active_route', StringMsg, self._route_cb)
-        self.scan_sub = rospy.Subscriber('/scan', LaserScan, self._scan_cb)
+        self.scan_sub  = rospy.Subscriber('/scan', LaserScan, self._scan_cb)
+        self.srv = rospy.Service('~execute_goal', ExecuteGoal, self._handle)
 
-        # --- move_base (only for final goal) ---
-        self.move_base = actionlib.SimpleActionClient('move_base', MoveBaseAction)
+        rospy.loginfo("Ackermann Route Node v4 ready. cruise=%.2f glide=%.2f stop=%.2f",
+                      self.cruise_speed, self.glide_radius, self.stop_radius)
 
-        # --- Service ---
-        self.srv = rospy.Service('~execute_goal', ExecuteGoal, self._handle_execute)
-
-        rospy.loginfo("=== Ackermann Route Node v3 (Hybrid) ===")
-        rospy.loginfo("  cruise=%.2fm/s  kp=%.1f  glide=%.2fm  obstacle_stop=%.2fm",
-                      self.cruise_speed, self.kp_angular, self.glide_radius, self.obstacle_stop_dist)
-
-    # ------------------------------------------------------------------
-    # Callbacks
-    # ------------------------------------------------------------------
     def _route_cb(self, msg):
-        try:
-            self.active_route_data = json.loads(msg.data)
-        except Exception as e:
-            rospy.logerr("Route parse error: %s", str(e))
+        try: self.active_route_data = json.loads(msg.data)
+        except: pass
 
     def _scan_cb(self, msg):
-        """Check for obstacles in a 60-degree forward cone."""
         n = len(msg.ranges)
-        if n == 0:
-            return
-        center = n // 2
-        # Check ~30 degrees each side of center
-        cone_half = max(1, int(n * 30.0 / 360.0))
-        start = max(0, center - cone_half)
-        end = min(n, center + cone_half)
+        if n == 0: return
+        c = n // 2
+        half = max(1, int(n * 30.0 / 360.0))
+        self.obstacle_ahead = any(
+            msg.range_min < msg.ranges[i] < self.obstacle_dist
+            for i in range(max(0, c - half), min(n, c + half))
+        )
 
-        blocked = False
-        for i in range(start, end):
-            r = msg.ranges[i]
-            if msg.range_min < r < self.obstacle_stop_dist:
-                blocked = True
-                break
-        self.obstacle_ahead = blocked
-
-    # ------------------------------------------------------------------
-    # Robot Pose from TF (map frame)
-    # ------------------------------------------------------------------
     def _update_pose(self):
-        """Get robot pose in map frame via TF."""
         try:
-            (trans, rot) = self.tf_listener.lookupTransform('map', 'base_footprint', rospy.Time(0))
-            self.robot_x = trans[0]
-            self.robot_y = trans[1]
-            # Extract yaw from quaternion
-            siny = 2.0 * (rot[3] * rot[2] + rot[0] * rot[1])
-            cosy = 1.0 - 2.0 * (rot[1] * rot[1] + rot[2] * rot[2])
-            self.robot_yaw = math.atan2(siny, cosy)
-            self.pose_valid = True
-        except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
-            pass  # Keep last known pose
+            t, r = self.tf_listener.lookupTransform('map', 'base_footprint', rospy.Time(0))
+            self.robot_x, self.robot_y = t[0], t[1]
+            self.robot_yaw = math.atan2(
+                2.0 * (r[3] * r[2] + r[0] * r[1]),
+                1.0 - 2.0 * (r[1]**2 + r[2]**2))
+            self.pose_ok = True
+        except:
+            pass
 
-    def _dist_to(self, x, y):
-        return math.sqrt((self.robot_x - x) ** 2 + (self.robot_y - y) ** 2)
-
-    # ------------------------------------------------------------------
-    # Direct cmd_vel navigation (for intermediate waypoints)
-    # ------------------------------------------------------------------
-    def _drive_to_waypoint(self, wx, wy, label):
-        """
-        Drive toward (wx, wy) using a simple heading P-controller.
-        Returns True when within glide_radius. Never stops, never reverses.
-        """
+    def _drive_to(self, tx, ty, is_final, label):
+        """Drive toward (tx,ty). Glide through if not final, stop precisely if final."""
         rate = rospy.Rate(20)
+        threshold = self.stop_radius if is_final else self.glide_radius
         cmd = Twist()
-
-        rospy.loginfo("[%s] Direct drive to (%.2f, %.2f), glide_radius=%.2fm",
-                      label, wx, wy, self.glide_radius)
 
         while not rospy.is_shutdown():
             self._update_pose()
-            if not self.pose_valid:
+            if not self.pose_ok:
                 rate.sleep()
                 continue
 
-            dist = self._dist_to(wx, wy)
+            dx = tx - self.robot_x
+            dy = ty - self.robot_y
+            dist = math.sqrt(dx*dx + dy*dy)
 
-            # --- Glide: close enough, advance to next ---
-            if dist < self.glide_radius:
-                rospy.loginfo("[%s] GLIDE at %.2fm. Advancing!", label, dist)
+            if dist < threshold:
+                if is_final:
+                    self.cmd_pub.publish(Twist())  # full stop
+                rospy.loginfo("[%s] Reached (%.2fm). %s",
+                              label, dist, "STOPPED" if is_final else "GLIDE")
                 return True
 
-            # --- Heading controller ---
-            target_yaw = math.atan2(wy - self.robot_y, wx - self.robot_x)
-            heading_error = normalize_angle(target_yaw - self.robot_yaw)
+            # Heading error
+            target_yaw = math.atan2(dy, dx)
+            err = normalize_angle(target_yaw - self.robot_yaw)
 
-            # Steering: proportional to heading error, clamped
-            steer = self.kp_angular * heading_error
-            steer = max(-self.max_angular, min(self.max_angular, steer))
+            # Ackermann: max angular velocity = speed / min_turning_radius
+            max_omega = self.cruise_speed / self.min_turn_radius
+            steer = max(-max_omega, min(max_omega, self.kp * err))
 
-            # Speed: reduce when turning hard, ALWAYS forward
-            turn_ratio = abs(heading_error) / math.pi
-            speed = self.cruise_speed * max(0.3, 1.0 - turn_ratio)
+            # Ackermann: do NOT slow down when turning (need speed to turn!)
+            # Only slow down when very close to final goal
+            speed = self.cruise_speed
+            if is_final and dist < 0.5:
+                speed = self.cruise_speed * 0.5
 
-            # --- Obstacle safety ---
             if self.obstacle_ahead:
                 speed = 0.0
                 steer = 0.0
@@ -177,84 +118,34 @@ class AckermannRouteNode(object):
 
         return False
 
-    def _stop_robot(self):
-        """Publish zero velocity."""
-        self.cmd_pub.publish(Twist())
-
-    # ------------------------------------------------------------------
-    # Main Execution
-    # ------------------------------------------------------------------
-    def _handle_execute(self, req):
-        goal_id = req.goal_name.lower().strip()
-
-        if self.active_route_data is None:
+    def _handle(self, req):
+        gid = req.goal_name.lower().strip()
+        if not self.active_route_data:
             return ExecuteGoalResponse(success=False, message="No route loaded.")
 
-        target_goal = None
+        goal = None
         for g in self.active_route_data.get('goals', []):
-            if g.get('name', '').lower() == goal_id:
-                target_goal = g
+            if g.get('name', '').lower() == gid:
+                goal = g
                 break
+        if not goal:
+            return ExecuteGoalResponse(success=False, message="Goal not found.")
 
-        if target_goal is None:
-            return ExecuteGoalResponse(success=False, message="Goal '%s' not found." % goal_id)
+        pts = list(goal.get('waypoints', [])) + [goal.get('pose')]
+        total = len(pts)
+        rospy.loginfo("=== Route '%s': %d points ===", gid.upper(), total)
 
-        waypoints = target_goal.get('waypoints', [])
-        final_pose = target_goal.get('pose')
-        total_wp = len(waypoints)
-
-        rospy.loginfo("========================================")
-        rospy.loginfo("Executing '%s': %d waypoints + 1 final goal", goal_id.upper(), total_wp)
-        rospy.loginfo("========================================")
-
-        # --- Cancel any existing move_base goal ---
-        self.cancel_pub.publish(GoalID())
-        rospy.sleep(0.1)
-
-        # === PHASE 1: Intermediate waypoints via direct cmd_vel ===
-        for i, wp in enumerate(waypoints):
-            label = "WP-%d/%d" % (i + 1, total_wp)
-            ok = self._drive_to_waypoint(wp['x'], wp['y'], label)
+        for i, pt in enumerate(pts):
+            is_final = (i == total - 1)
+            label = "FINAL" if is_final else "WP-%d" % (i+1)
+            ok = self._drive_to(pt['x'], pt['y'], is_final, label)
             if not ok:
-                self._stop_robot()
+                self.cmd_pub.publish(Twist())
                 return ExecuteGoalResponse(success=False, message="Interrupted at %s" % label)
 
-        # === PHASE 2: Final goal via move_base ===
-        rospy.loginfo("[FINAL] Switching to move_base for precise arrival at (%.2f, %.2f)",
-                      final_pose['x'], final_pose['y'])
-
-        # Stop direct control before handing off to move_base
-        self._stop_robot()
-        rospy.sleep(0.1)
-
-        if not self.move_base.wait_for_server(rospy.Duration(5.0)):
-            return ExecuteGoalResponse(success=False, message="move_base not available.")
-
-        goal = MoveBaseGoal()
-        goal.target_pose.header.frame_id = 'map'
-        goal.target_pose.header.stamp = rospy.Time.now()
-        goal.target_pose.pose.position.x = final_pose['x']
-        goal.target_pose.pose.position.y = final_pose['y']
-        goal.target_pose.pose.orientation.x = final_pose.get('qx', 0.0)
-        goal.target_pose.pose.orientation.y = final_pose.get('qy', 0.0)
-        goal.target_pose.pose.orientation.z = final_pose.get('qz', 0.0)
-        goal.target_pose.pose.orientation.w = final_pose.get('qw', 1.0)
-
-        self.move_base.send_goal(goal)
-        finished = self.move_base.wait_for_result(rospy.Duration(self.final_goal_timeout))
-
-        if not finished:
-            self.move_base.cancel_goal()
-            return ExecuteGoalResponse(success=False, message="Final goal timed out.")
-
-        state = self.move_base.get_state()
-        if state == actionlib.GoalStatus.SUCCEEDED:
-            rospy.loginfo("=== ROUTE COMPLETE: %s ===", goal_id.upper())
-            return ExecuteGoalResponse(success=True, message="Route completed: %s" % goal_id.upper())
-        else:
-            return ExecuteGoalResponse(success=False, message="Final goal failed (state=%d)." % state)
+        return ExecuteGoalResponse(success=True, message="Done: %s" % gid.upper())
 
 
 if __name__ == '__main__':
-    node = AckermannRouteNode()
+    AckermannRouteNode()
     rospy.spin()

@@ -123,22 +123,24 @@ window.onload = function () {
         robotContainer.visible = true;
         safeUI('robot-pose', el => el.innerText = `${tf.translation.x.toFixed(2)}, ${tf.translation.y.toFixed(2)}`);
         
-        // --- Patrol System (Direct cmd_vel for Ackermann) ---
-        // Intermediate points: direct heading control via cmd_vel (no move_base = no reversing)
-        // Final point only: uses move_base/goal for precise arrival
-        const PATROL_GLIDE = 0.6;
-        const PATROL_SPEED = 0.18;
-        const PATROL_KP = 1.2;
-        const PATROL_MAX_ANGULAR = 0.35;
+        // --- Patrol System (Pure cmd_vel, ALL points, Ackermann-correct) ---
+        const P_SPEED = 0.18;
+        const P_RMIN  = 1.2;                      // Min turning radius (m)
+        const P_MAX_W = P_SPEED / P_RMIN;          // Max angular vel from physics (~0.15 rad/s)
+        const P_KP    = 2.0;
+        const P_GLIDE = 0.5;                       // Intermediate glide radius
+        const P_STOP  = 0.25;                      // Final stop radius
         
         if (isPatrolling && currentPatrolIndex < patrolPoints.length) {
             const target = patrolPoints[currentPatrolIndex];
             const dist = Math.hypot(tf.translation.x - target.x, tf.translation.y - target.y);
-            const isFinalPoint = (currentPatrolIndex === patrolPoints.length - 1);
+            const isFinal = (currentPatrolIndex === patrolPoints.length - 1);
+            const threshold = isFinal ? P_STOP : P_GLIDE;
             
-            if (isFinalPoint) {
-                // Final point: let move_base handle it (goal was already published at start or previous transition)
-                if (dist < 0.3) {
+            if (dist < threshold) {
+                if (isFinal) {
+                    // Stop the car
+                    cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
                     isPatrolling = false;
                     console.log("[巡航系统] 到达终点，收工！");
                     const tip = document.createElement('div');
@@ -146,45 +148,28 @@ window.onload = function () {
                     tip.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#4caf50;color:#fff;padding:10px 20px;border-radius:5px;z-index:100000;box-shadow:0 2px 10px rgba(0,0,0,0.5);";
                     document.body.appendChild(tip);
                     setTimeout(() => tip.remove(), 4000);
+                } else {
+                    currentPatrolIndex++;
+                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m)`);
                 }
             } else {
-                // Intermediate point: DIRECT cmd_vel heading control (bypass move_base entirely)
-                if (dist < PATROL_GLIDE) {
-                    // Close enough, advance to next point
-                    currentPatrolIndex++;
-                    const nextTarget = patrolPoints[currentPatrolIndex];
-                    const nextIsFinal = (currentPatrolIndex === patrolPoints.length - 1);
-                    
-                    if (nextIsFinal) {
-                        // Switch to move_base for the final point
-                        goalTopic.publish(new ROSLIB.Message({
-                            header: { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' },
-                            pose: { position: { x: nextTarget.x, y: nextTarget.y, z: 0 }, orientation: { x: nextTarget.qx, y: nextTarget.qy, z: nextTarget.qz, w: nextTarget.qw } }
-                        }));
-                    }
-                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m)，奔向第 ${currentPatrolIndex + 1} 个点`);
-                } else {
-                    // Steer toward target using heading P-controller
-                    const robotQuat = tf.rotation;
-                    const siny = 2.0 * (robotQuat.w * robotQuat.z + robotQuat.x * robotQuat.y);
-                    const cosy = 1.0 - 2.0 * (robotQuat.y * robotQuat.y + robotQuat.z * robotQuat.z);
-                    const robotYaw = Math.atan2(siny, cosy);
-                    
-                    const targetYaw = Math.atan2(target.y - tf.translation.y, target.x - tf.translation.x);
-                    let headingError = targetYaw - robotYaw;
-                    while (headingError > Math.PI) headingError -= 2 * Math.PI;
-                    while (headingError < -Math.PI) headingError += 2 * Math.PI;
-                    
-                    let steer = PATROL_KP * headingError;
-                    steer = Math.max(-PATROL_MAX_ANGULAR, Math.min(PATROL_MAX_ANGULAR, steer));
-                    const turnRatio = Math.abs(headingError) / Math.PI;
-                    const speed = PATROL_SPEED * Math.max(0.3, 1.0 - turnRatio);
-                    
-                    cmdVelTopic.publish(new ROSLIB.Message({
-                        linear: { x: speed, y: 0, z: 0 },
-                        angular: { x: 0, y: 0, z: steer }
-                    }));
-                }
+                // Heading P-controller (Ackermann-correct)
+                const q = tf.rotation;
+                const robotYaw = Math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z));
+                const tgtYaw = Math.atan2(target.y - tf.translation.y, target.x - tf.translation.x);
+                let err = tgtYaw - robotYaw;
+                while (err > Math.PI)  err -= 2*Math.PI;
+                while (err < -Math.PI) err += 2*Math.PI;
+                
+                // Ackermann: clamp angular to physics limit, do NOT reduce speed
+                let w = Math.max(-P_MAX_W, Math.min(P_MAX_W, P_KP * err));
+                let v = P_SPEED;
+                if (isFinal && dist < 0.5) v *= 0.5;  // Slow near final only
+                
+                cmdVelTopic.publish(new ROSLIB.Message({
+                    linear: { x: v, y: 0, z: 0 },
+                    angular: { x: 0, y: 0, z: w }
+                }));
             }
         }
 
