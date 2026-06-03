@@ -21,6 +21,7 @@ class AckermannRouteNode(object):
         rospy.init_node('route_skill_node')
 
         self.glide_radius = rospy.get_param('~glide_radius', 0.8)
+        self.stop_radius = rospy.get_param('~stop_radius', 0.4)
         self.active_route_data = None
         self.robot_x = self.robot_y = self.robot_yaw = 0.0
         self.pose_ok = False
@@ -114,6 +115,17 @@ class AckermannRouteNode(object):
                     # GLIDE PREEMPTION: If intermediate, preempt when close
                     if not is_final and dist < self.glide_radius:
                         rospy.loginfo("[%s] Glide threshold reached (%.2fm). Preempting to next point!", label, dist)
+                        interrupted = True
+                        break
+                    
+                    # FINAL STOP PREEMPTION: Ignore TEB's posture alignment and force stop
+                    if is_final and dist < self.stop_radius:
+                        rospy.loginfo("[%s] Final threshold reached (%.2fm). Force stopping!", label, dist)
+                        self.cancel_pub.publish(GoalID())
+                        self.cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
+                        for _ in range(5):
+                            self.cmd_pub.publish(Twist())
+                            rospy.sleep(0.1)
                         interrupted = True
                         break
 

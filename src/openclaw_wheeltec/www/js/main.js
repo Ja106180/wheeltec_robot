@@ -132,15 +132,23 @@ window.onload = function () {
             const isFinal = (currentPatrolIndex === patrolPoints.length - 1);
             
             if (isFinal) {
-                // Let TEB handle the final precision parking and stop
-                if (dist < 0.3) {
+                // FINAL STOP PREEMPTION: Ignore TEB's posture alignment and force stop
+                if (dist < 0.4) {
                     isPatrolling = false;
                     const cancelTopic = new ROSLIB.Topic({ ros: ros, name: '/move_base/cancel', messageType: 'actionlib_msgs/GoalID' });
                     cancelTopic.publish(new ROSLIB.Message({})); // Ensure it's cancelled cleanly
                     
+                    // Stop the car and center wheels (x=0, z=0)
+                    let stopCount = 0;
+                    let stopInterval = setInterval(() => {
+                        cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
+                        stopCount++;
+                        if (stopCount > 5) clearInterval(stopInterval);
+                    }, 100);
+                    
                     console.log("===== V6 TEB PATROL: FINAL POINT REACHED =====");
                     const tip = document.createElement('div');
-                    tip.innerText = "✅ 全自动巡航任务圆满完成！";
+                    tip.innerText = "✅ 全自动巡航任务圆满完成！已停车并回正方向盘。";
                     tip.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#4caf50;color:#fff;padding:10px 20px;border-radius:5px;z-index:100000;box-shadow:0 2px 10px rgba(0,0,0,0.5);";
                     document.body.appendChild(tip);
                     setTimeout(() => tip.remove(), 4000);
@@ -194,6 +202,18 @@ window.onload = function () {
     const loadRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/load_route', serviceType: 'openclaw_wheeltec/LoadRoute' });
     const deleteRouteSrv = new ROSLIB.Service({ ros: ros, name: '/map_manager/delete_route', serviceType: 'openclaw_wheeltec/DeleteRoute' });
     const executeGoalSrv = new ROSLIB.Service({ ros: ros, name: '/route_skill_node/execute_goal', serviceType: 'openclaw_wheeltec/ExecuteGoal' });
+
+    // Listen to active route updates to draw them
+    const activeRouteSub = new ROSLIB.Topic({ ros: ros, name: '/openclaw/active_route', messageType: 'std_msgs/String' });
+    activeRouteSub.subscribe(msg => {
+        try {
+            currentRouteData = JSON.parse(msg.data);
+            drawRouteVisuals();
+            console.log("Loaded active route into visuals.");
+        } catch (e) {
+            console.error("Failed to parse active route:", e);
+        }
+    });
     const toggleFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/lidar_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
     const toggleDepthFollowerSrv = new ROSLIB.Service({ ros: ros, name: '/depth_follower/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
     const toggleAutoMoveSrv = new ROSLIB.Service({ ros: ros, name: '/obstacle_stop/toggle', serviceType: 'openclaw_wheeltec/ToggleFollower' });
