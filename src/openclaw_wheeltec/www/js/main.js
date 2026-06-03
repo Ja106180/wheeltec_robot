@@ -151,12 +151,17 @@ window.onload = function () {
             
             if (dist < threshold || overshot) {
                 if (isFinal) {
-                    // Stop the car
-                    cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
+                    // Stop the car and center wheels (x=0, z=0)
+                    let stopCount = 0;
+                    let stopInterval = setInterval(() => {
+                        cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
+                        stopCount++;
+                        if (stopCount > 5) clearInterval(stopInterval);
+                    }, 100);
                     isPatrolling = false;
-                    console.log("[巡航系统] 到达终点，收工！");
+                    console.log("===== V5 JS PURE PURSUIT: FINAL POINT REACHED & STOPPED =====");
                     const tip = document.createElement('div');
-                    tip.innerText = "✅ 全自动巡航任务圆满完成！";
+                    tip.innerText = "✅ 全自动巡航任务圆满完成！已停车并回正方向盘。";
                     tip.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#4caf50;color:#fff;padding:10px 20px;border-radius:5px;z-index:100000;box-shadow:0 2px 10px rgba(0,0,0,0.5);";
                     document.body.appendChild(tip);
                     setTimeout(() => tip.remove(), 4000);

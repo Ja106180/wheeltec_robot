@@ -95,7 +95,11 @@ class AckermannRouteNode(object):
 
             if dist < threshold or overshot:
                 if is_final:
-                    self.cmd_pub.publish(Twist())  # full stop
+                    # Send multiple stop commands to ensure STM32 catches it and centers wheels
+                    for _ in range(5):
+                        self.cmd_pub.publish(Twist())  # x=0, z=0 (centers steering)
+                        rospy.sleep(0.1)
+                    rospy.loginfo("===== V5 PYTHON PURE PURSUIT: FINAL POINT REACHED & STOPPED =====")
                 rospy.loginfo("[%s] Reached (%.2fm, Overshoot: %s). %s",
                               label, dist, overshot, "STOPPED" if is_final else "GLIDE")
                 return True
