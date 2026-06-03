@@ -123,61 +123,41 @@ window.onload = function () {
         robotContainer.visible = true;
         safeUI('robot-pose', el => el.innerText = `${tf.translation.x.toFixed(2)}, ${tf.translation.y.toFixed(2)}`);
         
-        // --- Patrol System (Pure cmd_vel, ALL points, Ackermann-correct) ---
-        const P_SPEED = 0.20;                      // Cruise speed
-        const P_RMIN  = 1.2;                       // Min turning radius (m)
-        const P_MAX_W = P_SPEED / P_RMIN;          // Max angular vel from physics (~0.16 rad/s)
-        const P_KP    = 1.5;
-        const P_GLIDE = 0.6;                       // Intermediate glide radius
-        const P_STOP  = 0.4;                       // Final stop radius (must be large enough to prevent overshoot)
+        // --- Patrol System V6 (TEB with Glide Preemption) ---
+        const P_GLIDE = 0.8;
         
         if (isPatrolling && currentPatrolIndex < patrolPoints.length) {
             const target = patrolPoints[currentPatrolIndex];
             const dist = Math.hypot(tf.translation.x - target.x, tf.translation.y - target.y);
             const isFinal = (currentPatrolIndex === patrolPoints.length - 1);
-            const threshold = isFinal ? P_STOP : P_GLIDE;
             
-            // Calculate Heading Error
-            const q = tf.rotation;
-            const robotYaw = Math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z));
-            const tgtYaw = Math.atan2(target.y - tf.translation.y, target.x - tf.translation.x);
-            let err = tgtYaw - robotYaw;
-            while (err > Math.PI)  err -= 2*Math.PI;
-            while (err < -Math.PI) err += 2*Math.PI;
-            
-            // Overshoot protection: if we are close but the point is behind us (> 90 deg off), 
-            // we overshot it. Just consider it reached to prevent violent U-turns.
-            const overshot = (dist < 1.0 && Math.abs(err) > Math.PI / 2.0);
-            
-            if (dist < threshold || overshot) {
-                if (isFinal) {
-                    // Stop the car and center wheels (x=0, z=0)
-                    let stopCount = 0;
-                    let stopInterval = setInterval(() => {
-                        cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
-                        stopCount++;
-                        if (stopCount > 5) clearInterval(stopInterval);
-                    }, 100);
+            if (isFinal) {
+                // Let TEB handle the final precision parking and stop
+                if (dist < 0.3) {
                     isPatrolling = false;
-                    console.log("===== V5 JS PURE PURSUIT: FINAL POINT REACHED & STOPPED =====");
+                    const cancelTopic = new ROSLIB.Topic({ ros: ros, name: '/move_base/cancel', messageType: 'actionlib_msgs/GoalID' });
+                    cancelTopic.publish(new ROSLIB.Message({})); // Ensure it's cancelled cleanly
+                    
+                    console.log("===== V6 TEB PATROL: FINAL POINT REACHED =====");
                     const tip = document.createElement('div');
-                    tip.innerText = "✅ 全自动巡航任务圆满完成！已停车并回正方向盘。";
+                    tip.innerText = "✅ 全自动巡航任务圆满完成！";
                     tip.style.cssText = "position:fixed;top:10%;left:50%;transform:translateX(-50%);background:#4caf50;color:#fff;padding:10px 20px;border-radius:5px;z-index:100000;box-shadow:0 2px 10px rgba(0,0,0,0.5);";
                     document.body.appendChild(tip);
                     setTimeout(() => tip.remove(), 4000);
-                } else {
-                    currentPatrolIndex++;
-                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m, Overshoot: ${overshot})`);
                 }
             } else {
-                // Ackermann: clamp angular to physics limit, NEVER reduce linear speed
-                let w = Math.max(-P_MAX_W, Math.min(P_MAX_W, P_KP * err));
-                let v = P_SPEED;
-                
-                cmdVelTopic.publish(new ROSLIB.Message({
-                    linear: { x: v, y: 0, z: 0 },
-                    angular: { x: 0, y: 0, z: w }
-                }));
+                // GLIDE PREEMPTION: When close enough, send the NEXT goal to TEB.
+                // TEB will seamlessly stitch the trajectory without stopping!
+                if (dist < P_GLIDE) {
+                    currentPatrolIndex++;
+                    const nextTarget = patrolPoints[currentPatrolIndex];
+                    
+                    goalTopic.publish(new ROSLIB.Message({
+                        header: { seq: 0, stamp: { secs: 0, nsecs: 0 }, frame_id: 'map' },
+                        pose: { position: { x: nextTarget.x, y: nextTarget.y, z: 0 }, orientation: { x: nextTarget.qx, y: nextTarget.qy, z: nextTarget.qz, w: nextTarget.qw } }
+                    }));
+                    console.log(`[巡航系统] 抢跑进入第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m)`);
+                }
             }
         }
 
