@@ -85,27 +85,27 @@ class AckermannRouteNode(object):
             dx = tx - self.robot_x
             dy = ty - self.robot_y
             dist = math.sqrt(dx*dx + dy*dy)
-
-            if dist < threshold:
-                if is_final:
-                    self.cmd_pub.publish(Twist())  # full stop
-                rospy.loginfo("[%s] Reached (%.2fm). %s",
-                              label, dist, "STOPPED" if is_final else "GLIDE")
-                return True
-
+            
             # Heading error
             target_yaw = math.atan2(dy, dx)
             err = normalize_angle(target_yaw - self.robot_yaw)
+            
+            # Overshoot protection: if close but target is behind (>90 deg), consider reached
+            overshot = (dist < 1.0 and abs(err) > math.pi / 2.0)
+
+            if dist < threshold or overshot:
+                if is_final:
+                    self.cmd_pub.publish(Twist())  # full stop
+                rospy.loginfo("[%s] Reached (%.2fm, Overshoot: %s). %s",
+                              label, dist, overshot, "STOPPED" if is_final else "GLIDE")
+                return True
 
             # Ackermann: max angular velocity = speed / min_turning_radius
             max_omega = self.cruise_speed / self.min_turn_radius
             steer = max(-max_omega, min(max_omega, self.kp * err))
 
-            # Ackermann: do NOT slow down when turning (need speed to turn!)
-            # Only slow down when very close to final goal
+            # Ackermann: NEVER slow down when turning! Only maintain cruise speed.
             speed = self.cruise_speed
-            if is_final and dist < 0.5:
-                speed = self.cruise_speed * 0.5
 
             if self.obstacle_ahead:
                 speed = 0.0

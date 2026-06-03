@@ -124,12 +124,12 @@ window.onload = function () {
         safeUI('robot-pose', el => el.innerText = `${tf.translation.x.toFixed(2)}, ${tf.translation.y.toFixed(2)}`);
         
         // --- Patrol System (Pure cmd_vel, ALL points, Ackermann-correct) ---
-        const P_SPEED = 0.18;
-        const P_RMIN  = 1.2;                      // Min turning radius (m)
-        const P_MAX_W = P_SPEED / P_RMIN;          // Max angular vel from physics (~0.15 rad/s)
-        const P_KP    = 2.0;
-        const P_GLIDE = 0.5;                       // Intermediate glide radius
-        const P_STOP  = 0.25;                      // Final stop radius
+        const P_SPEED = 0.20;                      // Cruise speed
+        const P_RMIN  = 1.2;                       // Min turning radius (m)
+        const P_MAX_W = P_SPEED / P_RMIN;          // Max angular vel from physics (~0.16 rad/s)
+        const P_KP    = 1.5;
+        const P_GLIDE = 0.6;                       // Intermediate glide radius
+        const P_STOP  = 0.4;                       // Final stop radius (must be large enough to prevent overshoot)
         
         if (isPatrolling && currentPatrolIndex < patrolPoints.length) {
             const target = patrolPoints[currentPatrolIndex];
@@ -137,7 +137,19 @@ window.onload = function () {
             const isFinal = (currentPatrolIndex === patrolPoints.length - 1);
             const threshold = isFinal ? P_STOP : P_GLIDE;
             
-            if (dist < threshold) {
+            // Calculate Heading Error
+            const q = tf.rotation;
+            const robotYaw = Math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z));
+            const tgtYaw = Math.atan2(target.y - tf.translation.y, target.x - tf.translation.x);
+            let err = tgtYaw - robotYaw;
+            while (err > Math.PI)  err -= 2*Math.PI;
+            while (err < -Math.PI) err += 2*Math.PI;
+            
+            // Overshoot protection: if we are close but the point is behind us (> 90 deg off), 
+            // we overshot it. Just consider it reached to prevent violent U-turns.
+            const overshot = (dist < 1.0 && Math.abs(err) > Math.PI / 2.0);
+            
+            if (dist < threshold || overshot) {
                 if (isFinal) {
                     // Stop the car
                     cmdVelTopic.publish(new ROSLIB.Message({ linear: {x:0,y:0,z:0}, angular: {x:0,y:0,z:0} }));
@@ -150,21 +162,12 @@ window.onload = function () {
                     setTimeout(() => tip.remove(), 4000);
                 } else {
                     currentPatrolIndex++;
-                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m)`);
+                    console.log(`[巡航系统] 打卡第 ${currentPatrolIndex} 个点 (${dist.toFixed(2)}m, Overshoot: ${overshot})`);
                 }
             } else {
-                // Heading P-controller (Ackermann-correct)
-                const q = tf.rotation;
-                const robotYaw = Math.atan2(2*(q.w*q.z + q.x*q.y), 1-2*(q.y*q.y + q.z*q.z));
-                const tgtYaw = Math.atan2(target.y - tf.translation.y, target.x - tf.translation.x);
-                let err = tgtYaw - robotYaw;
-                while (err > Math.PI)  err -= 2*Math.PI;
-                while (err < -Math.PI) err += 2*Math.PI;
-                
-                // Ackermann: clamp angular to physics limit, do NOT reduce speed
+                // Ackermann: clamp angular to physics limit, NEVER reduce linear speed
                 let w = Math.max(-P_MAX_W, Math.min(P_MAX_W, P_KP * err));
                 let v = P_SPEED;
-                if (isFinal && dist < 0.5) v *= 0.5;  // Slow near final only
                 
                 cmdVelTopic.publish(new ROSLIB.Message({
                     linear: { x: v, y: 0, z: 0 },
