@@ -12,7 +12,7 @@ TebLocalPlannerROS:
   # --- Robot Velocity Limits ---
   max_vel_x: 0.20              # Max forward speed (m/s). 0.15 was too slow for patrol
   max_vel_y: 0.0               # Ackermann: no lateral motion
-  max_vel_x_backwards: 0.0     # ZERO! Patrol robots must NEVER auto-reverse
+  max_vel_x_backwards: 0.01    # Near-zero (TEB crashes on exactly 0.0). Weight penalty prevents actual use
   max_vel_theta: 0.50          # Max angular velocity (rad/s). Physical limit at 0.2m/s = 0.2/1.2 = 0.17.
                                # Set to 0.5 as safety ceiling for lower speeds.
 
@@ -57,7 +57,7 @@ TebLocalPlannerROS:
   no_outer_iterations: 4
   optimization_activate: True
   optimization_verbose: False
-  penalty_epsilon: 0.08
+  penalty_epsilon: 0.005       # Must be < max_vel_x_backwards to avoid TEB undefined behavior
   weight_max_vel_x: 2.0
   weight_max_vel_theta: 2.0
   weight_acc_lim_x: 1.5
