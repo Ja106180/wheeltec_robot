@@ -1,127 +1,192 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Industrial-Grade Ackermann Patrol Navigation Node
-==================================================
+Industrial Ackermann Patrol Navigation Node (v3)
+=================================================
+Hybrid architecture:
+  - Intermediate waypoints: DIRECT cmd_vel control (pure pursuit heading controller)
+    * No move_base involvement = no orientation alignment = no reversing
+    * Simple P-controller: steer toward target, maintain forward speed
+    * Smooth curves, zero stopping, zero reversing
+  - Final goal: move_base for precise arrival with obstacle avoidance
+
 For WHEELTEC top_akm_bs Ackermann-steering robot.
-
-Architecture:
-  - Intermediate waypoints are "pass-through" guidance points, NOT destinations.
-  - Only the final goal is a real destination where the robot must stop.
-  - When approaching an intermediate waypoint within glide_radius,
-    the current goal is EXPLICITLY CANCELED and the next goal is sent immediately.
-    This prevents move_base from entering its "slow down and align orientation" phase,
-    which causes the disastrous reversing/parallel-parking behavior on Ackermann cars.
-  - All intermediate waypoint orientations are calculated as tangent vectors
-    pointing toward the next point, producing smooth arc trajectories.
-
-Key Parameters (configurable via rosparam):
-  ~glide_radius         (float, default 0.8)   Meters. Cancel & advance when this close to a waypoint.
-  ~final_goal_timeout   (float, default 120.0)  Seconds. Max wait time for final goal arrival.
-  ~check_rate           (float, default 20.0)   Hz. Proximity check frequency. Higher = more responsive.
 """
 
 import rospy
 import actionlib
 import json
 import math
+import tf
 from move_base_msgs.msg import MoveBaseAction, MoveBaseGoal
+from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String as StringMsg
 from actionlib_msgs.msg import GoalID
 from openclaw_wheeltec.srv import ExecuteGoal, ExecuteGoalResponse
 
 
+def normalize_angle(a):
+    """Normalize angle to [-pi, pi]."""
+    while a > math.pi:
+        a -= 2.0 * math.pi
+    while a < -math.pi:
+        a += 2.0 * math.pi
+    return a
+
+
 class AckermannRouteNode(object):
-    """Industrial waypoint navigator for Ackermann-steering robots."""
 
     def __init__(self):
         rospy.init_node('route_skill_node')
 
-        # --- Tunable Parameters ---
-        self.glide_radius = rospy.get_param('~glide_radius', 0.8)
+        # --- Patrol Parameters ---
+        self.cruise_speed = rospy.get_param('~cruise_speed', 0.18)
+        self.kp_angular = rospy.get_param('~kp_angular', 1.2)
+        self.max_angular = rospy.get_param('~max_angular', 0.35)
+        self.glide_radius = rospy.get_param('~glide_radius', 0.6)
+        self.obstacle_stop_dist = rospy.get_param('~obstacle_stop_dist', 0.45)
         self.final_goal_timeout = rospy.get_param('~final_goal_timeout', 120.0)
-        self.check_rate = rospy.get_param('~check_rate', 20.0)
 
         # --- State ---
         self.active_route_data = None
-        self.current_x = 0.0
-        self.current_y = 0.0
-        self.pose_received = False
+        self.robot_x = 0.0
+        self.robot_y = 0.0
+        self.robot_yaw = 0.0
+        self.pose_valid = False
+        self.obstacle_ahead = False
 
-        # --- ROS Interfaces ---
-        self.move_base = actionlib.SimpleActionClient('move_base', MoveBaseAction)
+        # --- TF Listener ---
+        self.tf_listener = tf.TransformListener()
+
+        # --- Publishers ---
+        self.cmd_pub = rospy.Publisher('/cmd_vel', Twist, queue_size=1)
         self.cancel_pub = rospy.Publisher('/move_base/cancel', GoalID, queue_size=1)
-        self.odom_sub = rospy.Subscriber('/odom', Odometry, self._odom_cb)
+
+        # --- Subscribers ---
         self.route_sub = rospy.Subscriber('/openclaw/active_route', StringMsg, self._route_cb)
+        self.scan_sub = rospy.Subscriber('/scan', LaserScan, self._scan_cb)
+
+        # --- move_base (only for final goal) ---
+        self.move_base = actionlib.SimpleActionClient('move_base', MoveBaseAction)
+
+        # --- Service ---
         self.srv = rospy.Service('~execute_goal', ExecuteGoal, self._handle_execute)
 
-        rospy.loginfo("=== Ackermann Route Node Ready ===")
-        rospy.loginfo("  glide_radius=%.2fm  check_rate=%.0fHz  final_timeout=%.0fs",
-                      self.glide_radius, self.check_rate, self.final_goal_timeout)
+        rospy.loginfo("=== Ackermann Route Node v3 (Hybrid) ===")
+        rospy.loginfo("  cruise=%.2fm/s  kp=%.1f  glide=%.2fm  obstacle_stop=%.2fm",
+                      self.cruise_speed, self.kp_angular, self.glide_radius, self.obstacle_stop_dist)
 
     # ------------------------------------------------------------------
     # Callbacks
     # ------------------------------------------------------------------
-    def _odom_cb(self, msg):
-        self.current_x = msg.pose.pose.position.x
-        self.current_y = msg.pose.pose.position.y
-        self.pose_received = True
-
     def _route_cb(self, msg):
         try:
             self.active_route_data = json.loads(msg.data)
-            rospy.loginfo("Route data synced: %d goals",
-                          len(self.active_route_data.get('goals', [])))
         except Exception as e:
-            rospy.logerr("Failed to parse route JSON: %s", str(e))
+            rospy.logerr("Route parse error: %s", str(e))
+
+    def _scan_cb(self, msg):
+        """Check for obstacles in a 60-degree forward cone."""
+        n = len(msg.ranges)
+        if n == 0:
+            return
+        center = n // 2
+        # Check ~30 degrees each side of center
+        cone_half = max(1, int(n * 30.0 / 360.0))
+        start = max(0, center - cone_half)
+        end = min(n, center + cone_half)
+
+        blocked = False
+        for i in range(start, end):
+            r = msg.ranges[i]
+            if msg.range_min < r < self.obstacle_stop_dist:
+                blocked = True
+                break
+        self.obstacle_ahead = blocked
 
     # ------------------------------------------------------------------
-    # Helpers
+    # Robot Pose from TF (map frame)
     # ------------------------------------------------------------------
-    @staticmethod
-    def _yaw_to_quat(yaw):
-        """Convert yaw (rad) to quaternion (qx, qy, qz, qw)."""
-        return 0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+    def _update_pose(self):
+        """Get robot pose in map frame via TF."""
+        try:
+            (trans, rot) = self.tf_listener.lookupTransform('map', 'base_footprint', rospy.Time(0))
+            self.robot_x = trans[0]
+            self.robot_y = trans[1]
+            # Extract yaw from quaternion
+            siny = 2.0 * (rot[3] * rot[2] + rot[0] * rot[1])
+            cosy = 1.0 - 2.0 * (rot[1] * rot[1] + rot[2] * rot[2])
+            self.robot_yaw = math.atan2(siny, cosy)
+            self.pose_valid = True
+        except (tf.LookupException, tf.ConnectivityException, tf.ExtrapolationException):
+            pass  # Keep last known pose
 
-    @staticmethod
-    def _calc_yaw(p1, p2):
-        """Calculate heading from point p1 toward point p2."""
-        return math.atan2(p2['y'] - p1['y'], p2['x'] - p1['x'])
-
-    def _dist_to(self, target):
-        """Euclidean distance from current robot position to target dict."""
-        dx = self.current_x - target['x']
-        dy = self.current_y - target['y']
-        return math.sqrt(dx * dx + dy * dy)
-
-    def _cancel_current_goal(self):
-        """Actively cancel the current move_base goal to stop alignment behavior."""
-        self.move_base.cancel_goal()
-        # Also publish an empty GoalID to /move_base/cancel as a safety net
-        self.cancel_pub.publish(GoalID())
-
-    def _send_nav_goal(self, x, y, qx, qy, qz, qw):
-        """Build and send a MoveBaseGoal."""
-        goal = MoveBaseGoal()
-        goal.target_pose.header.frame_id = 'map'
-        goal.target_pose.header.stamp = rospy.Time.now()
-        goal.target_pose.pose.position.x = x
-        goal.target_pose.pose.position.y = y
-        goal.target_pose.pose.position.z = 0.0
-        goal.target_pose.pose.orientation.x = qx
-        goal.target_pose.pose.orientation.y = qy
-        goal.target_pose.pose.orientation.z = qz
-        goal.target_pose.pose.orientation.w = qw
-        self.move_base.send_goal(goal)
+    def _dist_to(self, x, y):
+        return math.sqrt((self.robot_x - x) ** 2 + (self.robot_y - y) ** 2)
 
     # ------------------------------------------------------------------
-    # Main Navigation Logic
+    # Direct cmd_vel navigation (for intermediate waypoints)
+    # ------------------------------------------------------------------
+    def _drive_to_waypoint(self, wx, wy, label):
+        """
+        Drive toward (wx, wy) using a simple heading P-controller.
+        Returns True when within glide_radius. Never stops, never reverses.
+        """
+        rate = rospy.Rate(20)
+        cmd = Twist()
+
+        rospy.loginfo("[%s] Direct drive to (%.2f, %.2f), glide_radius=%.2fm",
+                      label, wx, wy, self.glide_radius)
+
+        while not rospy.is_shutdown():
+            self._update_pose()
+            if not self.pose_valid:
+                rate.sleep()
+                continue
+
+            dist = self._dist_to(wx, wy)
+
+            # --- Glide: close enough, advance to next ---
+            if dist < self.glide_radius:
+                rospy.loginfo("[%s] GLIDE at %.2fm. Advancing!", label, dist)
+                return True
+
+            # --- Heading controller ---
+            target_yaw = math.atan2(wy - self.robot_y, wx - self.robot_x)
+            heading_error = normalize_angle(target_yaw - self.robot_yaw)
+
+            # Steering: proportional to heading error, clamped
+            steer = self.kp_angular * heading_error
+            steer = max(-self.max_angular, min(self.max_angular, steer))
+
+            # Speed: reduce when turning hard, ALWAYS forward
+            turn_ratio = abs(heading_error) / math.pi
+            speed = self.cruise_speed * max(0.3, 1.0 - turn_ratio)
+
+            # --- Obstacle safety ---
+            if self.obstacle_ahead:
+                speed = 0.0
+                steer = 0.0
+
+            cmd.linear.x = speed
+            cmd.angular.z = steer
+            self.cmd_pub.publish(cmd)
+            rate.sleep()
+
+        return False
+
+    def _stop_robot(self):
+        """Publish zero velocity."""
+        self.cmd_pub.publish(Twist())
+
+    # ------------------------------------------------------------------
+    # Main Execution
     # ------------------------------------------------------------------
     def _handle_execute(self, req):
         goal_id = req.goal_name.lower().strip()
 
-        # --- Validate ---
         if self.active_route_data is None:
             return ExecuteGoalResponse(success=False, message="No route loaded.")
 
@@ -132,103 +197,62 @@ class AckermannRouteNode(object):
                 break
 
         if target_goal is None:
-            return ExecuteGoalResponse(success=False,
-                                       message="Goal '%s' not found in route." % goal_id)
+            return ExecuteGoalResponse(success=False, message="Goal '%s' not found." % goal_id)
 
-        if not self.pose_received:
-            return ExecuteGoalResponse(success=False,
-                                       message="No odometry received yet. Is the robot running?")
-
-        # --- Build point sequence: [waypoint_0, waypoint_1, ..., final_goal] ---
         waypoints = target_goal.get('waypoints', [])
         final_pose = target_goal.get('pose')
-        all_points = list(waypoints) + [final_pose]
-        total = len(all_points)
+        total_wp = len(waypoints)
 
         rospy.loginfo("========================================")
-        rospy.loginfo("Executing goal '%s': %d waypoints + 1 final = %d total points",
-                      goal_id.upper(), len(waypoints), total)
+        rospy.loginfo("Executing '%s': %d waypoints + 1 final goal", goal_id.upper(), total_wp)
         rospy.loginfo("========================================")
 
-        # --- Wait for move_base server ---
+        # --- Cancel any existing move_base goal ---
+        self.cancel_pub.publish(GoalID())
+        rospy.sleep(0.1)
+
+        # === PHASE 1: Intermediate waypoints via direct cmd_vel ===
+        for i, wp in enumerate(waypoints):
+            label = "WP-%d/%d" % (i + 1, total_wp)
+            ok = self._drive_to_waypoint(wp['x'], wp['y'], label)
+            if not ok:
+                self._stop_robot()
+                return ExecuteGoalResponse(success=False, message="Interrupted at %s" % label)
+
+        # === PHASE 2: Final goal via move_base ===
+        rospy.loginfo("[FINAL] Switching to move_base for precise arrival at (%.2f, %.2f)",
+                      final_pose['x'], final_pose['y'])
+
+        # Stop direct control before handing off to move_base
+        self._stop_robot()
+        rospy.sleep(0.1)
+
         if not self.move_base.wait_for_server(rospy.Duration(5.0)):
-            return ExecuteGoalResponse(success=False,
-                                       message="move_base action server not available.")
+            return ExecuteGoalResponse(success=False, message="move_base not available.")
 
-        # --- Navigate through each point ---
-        for i, point in enumerate(all_points):
-            is_final = (i == total - 1)
+        goal = MoveBaseGoal()
+        goal.target_pose.header.frame_id = 'map'
+        goal.target_pose.header.stamp = rospy.Time.now()
+        goal.target_pose.pose.position.x = final_pose['x']
+        goal.target_pose.pose.position.y = final_pose['y']
+        goal.target_pose.pose.orientation.x = final_pose.get('qx', 0.0)
+        goal.target_pose.pose.orientation.y = final_pose.get('qy', 0.0)
+        goal.target_pose.pose.orientation.z = final_pose.get('qz', 0.0)
+        goal.target_pose.pose.orientation.w = final_pose.get('qw', 1.0)
 
-            # ===== ORIENTATION STRATEGY =====
-            if is_final:
-                # Final goal: use user-defined orientation
-                qx = point.get('qx', 0.0)
-                qy = point.get('qy', 0.0)
-                qz = point.get('qz', 0.0)
-                qw = point.get('qw', 1.0)
-                label = "FINAL"
-            else:
-                # Intermediate waypoint: compute tangent toward next point
-                next_pt = all_points[i + 1]
-                yaw = self._calc_yaw(point, next_pt)
-                qx, qy, qz, qw = self._yaw_to_quat(yaw)
-                label = "WP-%d" % (i + 1)
-                rospy.loginfo("[%s] Tangent yaw = %.1f deg (toward next point)",
-                              label, math.degrees(yaw))
+        self.move_base.send_goal(goal)
+        finished = self.move_base.wait_for_result(rospy.Duration(self.final_goal_timeout))
 
-            # ===== SEND GOAL =====
-            rospy.loginfo("[%s] >> Sending goal (%.2f, %.2f)", label, point['x'], point['y'])
-            self._send_nav_goal(point['x'], point['y'], qx, qy, qz, qw)
+        if not finished:
+            self.move_base.cancel_goal()
+            return ExecuteGoalResponse(success=False, message="Final goal timed out.")
 
-            if is_final:
-                # ===== FINAL GOAL: wait properly with timeout =====
-                finished = self.move_base.wait_for_result(
-                    rospy.Duration(self.final_goal_timeout))
-
-                if not finished:
-                    self._cancel_current_goal()
-                    return ExecuteGoalResponse(
-                        success=False,
-                        message="Final goal timed out after %.0fs." % self.final_goal_timeout)
-
-                state = self.move_base.get_state()
-                if state == actionlib.GoalStatus.SUCCEEDED:
-                    rospy.loginfo("=== FINAL GOAL REACHED: %s ===", goal_id.upper())
-                else:
-                    return ExecuteGoalResponse(
-                        success=False,
-                        message="Final goal failed (move_base state=%d)." % state)
-            else:
-                # ===== INTERMEDIATE WAYPOINT: glide through, never stop =====
-                rate = rospy.Rate(self.check_rate)
-
-                while not rospy.is_shutdown():
-                    state = self.move_base.get_state()
-
-                    # If move_base already finished (succeeded/aborted/rejected), just move on
-                    if state in (actionlib.GoalStatus.SUCCEEDED,
-                                 actionlib.GoalStatus.ABORTED,
-                                 actionlib.GoalStatus.REJECTED,
-                                 actionlib.GoalStatus.PREEMPTED):
-                        rospy.loginfo("[%s] move_base state=%d, advancing.", label, state)
-                        break
-
-                    # === THE KEY TO SMOOTH PATROL ===
-                    # Check proximity and CANCEL before move_base starts alignment
-                    dist = self._dist_to(point)
-                    if dist < self.glide_radius:
-                        self._cancel_current_goal()
-                        rospy.loginfo("[%s] GLIDE! dist=%.2fm < %.2fm. "
-                                      "Canceled goal, advancing to next point.",
-                                      label, dist, self.glide_radius)
-                        rospy.sleep(0.05)  # Brief pause for cancel to propagate
-                        break
-
-                    rate.sleep()
-
-        return ExecuteGoalResponse(
-            success=True,
-            message="Route completed: %s" % goal_id.upper())
+        state = self.move_base.get_state()
+        if state == actionlib.GoalStatus.SUCCEEDED:
+            rospy.loginfo("=== ROUTE COMPLETE: %s ===", goal_id.upper())
+            return ExecuteGoalResponse(success=True, message="Route completed: %s" % goal_id.upper())
+        else:
+            return ExecuteGoalResponse(success=False, message="Final goal failed (state=%d)." % state)
 
 
 if __name__ == '__main__':
