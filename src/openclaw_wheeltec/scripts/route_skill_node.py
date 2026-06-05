@@ -21,7 +21,7 @@ class AckermannRouteNode(object):
         rospy.init_node('route_skill_node')
 
         self.glide_radius = rospy.get_param('~glide_radius', 0.8)
-        self.stop_radius = rospy.get_param('~stop_radius', 0.4)
+        self.stop_radius = rospy.get_param('~stop_radius', 0.6)
         self.active_route_data = None
         self.robot_x = self.robot_y = self.robot_yaw = 0.0
         self.pose_ok = False
